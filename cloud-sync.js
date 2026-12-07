@@ -23,10 +23,12 @@
   let db = null;
   let currentAccount = null;
   let unsubscribeSnapshot = null;
-  let unsubscribeLeaderboard = null;
   let cloudPushTimer = null;
   let lastCloudTimestamp = 0;
   let leaderboardEntries = [];
+  let lastLeaderboardFetchAt = 0;
+  let isFetchingLeaderboard = false;
+  const LEADERBOARD_TTL_MS = 60000;
   let studentFilterFaculty = 'ALL';
 
   function getFacultyObj(name) {
@@ -269,25 +271,34 @@
     }, (err) => console.warn('Snapshot listener error:', err));
   }
 
-  function subscribeToLeaderboard() {
-    if (!db) return;
-    if (unsubscribeLeaderboard) unsubscribeLeaderboard();
-    unsubscribeLeaderboard = db.collection('leaderboard').onSnapshot((snap) => {
+  async function fetchLeaderboard(force = false) {
+    if (!db || isFetchingLeaderboard) return;
+    const now = Date.now();
+    if (!force && lastLeaderboardFetchAt && (now - lastLeaderboardFetchAt) < LEADERBOARD_TTL_MS) return;
+    isFetchingLeaderboard = true;
+    const liveBadge = document.getElementById('lb-live-badge');
+    if (liveBadge) liveBadge.textContent = '↻ Updating...';
+    try {
+      const snap = await db.collection('leaderboard').get();
       leaderboardEntries = [];
       snap.forEach((doc) => {
         const d = doc.data();
         if (d && d.username) leaderboardEntries.push(d);
       });
+      lastLeaderboardFetchAt = Date.now();
+    } catch (err) {
+      console.warn('Leaderboard fetch error:', err);
+    } finally {
+      isFetchingLeaderboard = false;
       if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
-        window.renderLeaderboardTab();
+        window.renderLeaderboardTab(true);
       }
-    }, (err) => {
-      console.warn('Leaderboard listener error:', err);
-    });
+    }
   }
 
   // Render Faculty & Student XP Leaderboards
-  window.renderLeaderboardTab = function () {
+  window.renderLeaderboardTab = function (skipFetch = false) {
+    if (!skipFetch && db) fetchLeaderboard(false);
     const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
     const facObj = getFacultyObj(myFac);
 
@@ -558,6 +569,8 @@
     });
     const lbSyncCta = document.getElementById('lb-sync-cta');
     if (lbSyncCta) lbSyncCta.addEventListener('click', openAccountModal);
+    const lbRefreshBtn = document.getElementById('lb-refresh-btn');
+    if (lbRefreshBtn) lbRefreshBtn.addEventListener('click', () => fetchLeaderboard(true));
 
     // Load Firebase SDK
     const cfg = window.MEZO_FIREBASE_CONFIG;
@@ -568,7 +581,6 @@
         if (!firebase.apps.length) firebase.initializeApp(cfg);
         db = firebase.firestore();
         db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
-        subscribeToLeaderboard();
       } catch (e) {
         console.warn('Firebase load error:', e);
       }

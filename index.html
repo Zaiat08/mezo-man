@@ -476,7 +476,10 @@
             <h2 class="text-lg font-black">🏆 Faculty XP Leaderboard</h2>
             <p class="text-xs text-muted">Combined XP across all students in each faculty — live from Firebase!</p>
           </div>
-          <span id="lb-live-badge" class="text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted">Local Preview</span>
+          <div class="flex items-center gap-2">
+            <span id="lb-live-badge" class="text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted">Local Preview</span>
+            <button id="lb-refresh-btn" type="button" class="text-xs font-black px-2.5 py-1 rounded-xl themed-elevated hover:opacity-80 transition" title="Refresh Leaderboard">↻ Refresh</button>
+          </div>
         </div>
         <div id="faculty-leaderboard-list" class="space-y-2.5"></div>
       </div>
