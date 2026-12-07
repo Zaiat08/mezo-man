@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mezoman-iphone-v2';
+const CACHE_NAME = 'mezoman-iphone-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,9 @@ const ASSETS = [
   './icon-192.png',
   './icon-512.png',
   './apple-touch-icon.png',
-  './cloud-sync.js'
+  './cloud-sync.js',
+  './assets/mezo-hero.jpg',
+  './assets/mezo-cheer.jpg'
 ];
 
 self.addEventListener('install', (event) => {
@@ -26,7 +28,6 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Always try network first for firebase-config.js so config updates apply immediately
   if (event.request.url.includes('firebase-config.js')) {
     event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
     return;
