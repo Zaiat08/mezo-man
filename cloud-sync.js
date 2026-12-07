@@ -346,26 +346,24 @@
     if (existingIdx >= 0) combined[existingIdx] = localEntry;
     else combined.push(localEntry);
 
-    // 1. Aggregate Faculty XP Standings
+    // 1. Aggregate Faculty Standings strictly by Hours & Minutes logged
     const facTotals = FACULTIES.map(f => {
       const members = combined.filter(e => e.faculty === f.name);
-      const totalXp = members.reduce((s, m) => s + (Number(m.totalXp) || 0), 0);
       const totalHours = members.reduce((s, m) => s + (Number(m.totalHours) || 0), 0);
       return {
         ...f,
-        totalXp,
         totalHours,
         memberCount: members.length
       };
-    }).sort((a, b) => b.totalXp - a.totalXp || b.memberCount - a.memberCount);
+    }).sort((a, b) => b.totalHours - a.totalHours || b.memberCount - a.memberCount);
 
-    const topFacXp = Math.max(1, facTotals[0] ? facTotals[0].totalXp : 1);
+    const topFacHours = Math.max(0.01, facTotals[0] ? facTotals[0].totalHours : 0.01);
     const facListEl = document.getElementById('faculty-leaderboard-list');
     if (facListEl) {
       facListEl.innerHTML = facTotals.map((f, idx) => {
         const rank = idx + 1;
         const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
-        const pct = f.totalXp > 0 ? Math.max(4, Math.round((f.totalXp / topFacXp) * 100)) : 0;
+        const pct = f.totalHours > 0 ? Math.max(4, Math.round((f.totalHours / topFacHours) * 100)) : 0;
         const isMine = f.name === myFac;
         return `
           <div class="p-3 rounded-2xl themed-elevated ${isMine ? 'ring-2 ring-blue-500' : ''}">
@@ -377,11 +375,11 @@
                   <div class="font-black text-sm truncate">
                     ${f.name} ${isMine ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white">YOURS</span>' : ''}
                   </div>
-                  <div class="text-[11px] text-muted">${f.memberCount} ${f.memberCount === 1 ? 'student' : 'students'} • ${formatHoursCompact(f.totalHours)} logged</div>
+                  <div class="text-[11px] text-muted">${f.memberCount} ${f.memberCount === 1 ? 'student' : 'students'}</div>
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="font-black text-sm text-blue-600">${f.totalXp.toLocaleString()} XP</div>
+                <div class="font-black text-sm text-blue-600">${formatHoursCompact(f.totalHours)}</div>
               </div>
             </div>
             <div class="w-full h-2 rounded-full bg-black/10 overflow-hidden">
@@ -392,10 +390,10 @@
       }).join('');
     }
 
-    // 2. Render Top Students Leaderboard
+    // 2. Render Top Students Leaderboard strictly by Hours & Minutes logged
     const filteredStudents = combined
       .filter(s => studentFilterFaculty === 'ALL' || s.faculty === studentFilterFaculty)
-      .sort((a, b) => (b.totalXp || 0) - (a.totalXp || 0));
+      .sort((a, b) => (Number(b.totalHours) || 0) - (Number(a.totalHours) || 0) || (b.totalLevel || 0) - (a.totalLevel || 0));
 
     const stuListEl = document.getElementById('student-leaderboard-list');
     if (stuListEl) {
@@ -420,8 +418,7 @@
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="font-black text-sm text-blue-600">${(s.totalXp || 0).toLocaleString()} XP</div>
-                <div class="text-[11px] text-muted">${formatHoursCompact(s.totalHours || 0)}</div>
+                <div class="font-black text-sm text-blue-600">${formatHoursCompact(s.totalHours || 0)}</div>
               </div>
             </div>
           `;

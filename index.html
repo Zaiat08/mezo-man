@@ -473,8 +473,8 @@
       <div class="themed-card rounded-2xl p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 class="text-lg font-black">🏆 Faculty XP Leaderboard</h2>
-            <p class="text-xs text-muted">Combined XP across all students in each faculty — live from Firebase!</p>
+            <h2 class="text-lg font-black">🏆 Faculty Time Leaderboard</h2>
+            <p class="text-xs text-muted">Ranked by total hours &amp; minutes logged across each faculty — fair across any skill goal!</p>
           </div>
           <div class="flex items-center gap-2">
             <span id="lb-live-badge" class="text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted">Local Preview</span>
@@ -488,7 +488,7 @@
       <div class="themed-card rounded-2xl p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 class="text-lg font-black">⚔️ Top Students by XP</h2>
+            <h2 class="text-lg font-black">⚔️ Top Students by Time Logged</h2>
             <p class="text-xs text-muted">Filter by faculty or view the entire campus.</p>
           </div>
           <select id="lb-student-filter" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
@@ -918,9 +918,38 @@
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     }
 
+    const XP_CURVE_POWER = 1.55; // Progressive OSRS-style rate: ~3m for Lv 1->2 on 100h, accelerating XP/hr at higher levels
+
+    function formatHoursMinutes(hours) {
+      if (!hours || hours <= 0) return '0h 0m';
+      const totalMins = Math.round(hours * 60);
+      if (totalMins === 0) return '< 1m';
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      if (h === 0) return `${m}m`;
+      return `${h}h ${m}m`;
+    }
+
+    function getHoursForLevel(lv, targetHours) {
+      const frac = Math.min(1, Math.max(0, RS_XP_TABLE[lv] / MAX_RS_XP));
+      return Math.max(1, targetHours) * Math.pow(frac, 1 / XP_CURVE_POWER);
+    }
+
     function getSkillXp(skill) {
       const ratio = Math.min(1, Math.max(0, skill.hoursLogged / Math.max(1, skill.targetHours)));
-      return Math.round(ratio * MAX_RS_XP);
+      return Math.round(MAX_RS_XP * Math.pow(ratio, XP_CURVE_POWER));
+    }
+
+    function getSkillXpRateInfo(skill) {
+      const target = Math.max(1, skill.targetHours);
+      const baseU = 0.0005; // Lv 1 baseline (~3 min on a 100h skill)
+      const u = Math.min(1, Math.max(baseU, (skill.hoursLogged || 0) / target));
+      const curRate = XP_CURVE_POWER * (MAX_RS_XP / target) * Math.pow(u, XP_CURVE_POWER - 1);
+      const baseRate = XP_CURVE_POWER * (MAX_RS_XP / target) * Math.pow(baseU, XP_CURVE_POWER - 1);
+      return {
+        xpPerHr: Math.max(1, Math.round(curRate)),
+        mult: Math.max(1.0, curRate / baseRate)
+      };
     }
     function getTotalLevel() {
       return state.skills.reduce((sum, sk) => sum + getLevelFromXp(getSkillXp(sk)), 0);
@@ -1024,10 +1053,12 @@
       const skill = state.skills.find(s => s.id === skillId);
       if (!skill || hoursToAdd <= 0) return;
 
-      const oldLvl = getLevelFromXp(getSkillXp(skill));
+      const oldXp = getSkillXp(skill);
+      const oldLvl = getLevelFromXp(oldXp);
       skill.hoursLogged = Math.min(skill.targetHours, +(skill.hoursLogged + hoursToAdd).toFixed(4));
-      const newLvl = getLevelFromXp(getSkillXp(skill));
-      const gainedXp = Math.max(1, Math.round((hoursToAdd / skill.targetHours) * MAX_RS_XP));
+      const newXp = getSkillXp(skill);
+      const newLvl = getLevelFromXp(newXp);
+      const gainedXp = Math.max(1, newXp - oldXp);
 
       state.combo = Math.min(2.0, +(state.combo + 0.1).toFixed(1));
       state.quests[0].done = true;
@@ -1213,8 +1244,8 @@
       document.getElementById('timer-session-xp').textContent = `+${Math.round(state.timer.sessionXp).toLocaleString()} XP`;
 
       const activeSkill = state.skills.find(sk => sk.id === state.timer.skillId) || state.skills[0];
-      const xpPerHr = Math.round(MAX_RS_XP / activeSkill.targetHours);
-      document.getElementById('timer-xp-rate').textContent = `(${xpPerHr.toLocaleString()} XP/hr)`;
+      const rateInfo = getSkillXpRateInfo(activeSkill);
+      document.getElementById('timer-xp-rate').textContent = `(${rateInfo.xpPerHr.toLocaleString()} XP/hr • Lv Boost ${rateInfo.mult.toFixed(1)}x)`;
 
       const statusPill = document.getElementById('timer-status-pill');
       statusPill.textContent = state.timer.running ? `⚡ Grinding ${activeSkill.name}` : 'Ready to Start';
@@ -1246,13 +1277,13 @@
       const skill = state.skills.find(s => s.id === state.selectedChartSkillId) || state.skills[0];
       const curLvl = getLevelFromXp(getSkillXp(skill));
 
-      document.getElementById('milestone-table').innerHTML = [15, 35, 60, 75, 92, 99].map(lv => {
-        const hrs = (RS_XP_TABLE[lv] / MAX_RS_XP) * skill.targetHours;
+      document.getElementById('milestone-table').innerHTML = [5, 15, 35, 60, 75, 92, 99].map(lv => {
+        const hrs = getHoursForLevel(lv, skill.targetHours);
         const done = curLvl >= lv;
         return `
           <div class="flex items-center justify-between p-2.5 rounded-xl themed-elevated ${done ? 'border border-emerald-500/50' : ''}">
-            <span class="font-bold">${done ? '✅' : '🔒'} Level ${lv} ${lv === 92 ? '(Halfway!)' : lv === 99 ? '(MASTER)' : ''}</span>
-            <span class="font-mono font-black text-blue-600">${hrs.toFixed(1)} hrs</span>
+            <span class="font-bold">${done ? '✅' : '🔒'} Level ${lv} ${lv === 92 ? '(50% XP)' : lv === 99 ? '(MASTER)' : ''}</span>
+            <span class="font-mono font-black text-blue-600">${formatHoursMinutes(hrs)}</span>
           </div>
         `;
       }).join('');
@@ -1399,7 +1430,9 @@
       lastTimerTickAt = now;
       state.timer.elapsedSeconds += deltaRealSec * (state.timer.speed || 1);
       const skill = state.skills.find(s => s.id === state.timer.skillId) || state.skills[0];
-      state.timer.sessionXp = (state.timer.elapsedSeconds / 3600) * (MAX_RS_XP / skill.targetHours);
+      const curXp = getSkillXp(skill);
+      const projectedXp = getSkillXp({ targetHours: skill.targetHours, hoursLogged: skill.hoursLogged + (state.timer.elapsedSeconds / 3600) });
+      state.timer.sessionXp = Math.max(0, projectedXp - curXp);
       renderTimerPanel();
     }
     function startTimerLoop() {
@@ -1554,11 +1587,12 @@
     }
     function updateNewSkillPreview() {
       const hrs = Math.max(1, Number(document.getElementById('input-skill-hours').value) || 100);
-      const lv2 = ((RS_XP_TABLE[2] / MAX_RS_XP) * hrs * 60).toFixed(1);
-      const lv92 = ((RS_XP_TABLE[92] / MAX_RS_XP) * hrs).toFixed(1);
+      const lv2Hrs = getHoursForLevel(2, hrs);
+      const lv5Hrs = getHoursForLevel(5, hrs);
+      const lv92Hrs = getHoursForLevel(92, hrs);
       document.getElementById('new-skill-preview').innerHTML = `
-        <div>⚡ <strong>Level 2</strong> in ~${lv2} mins</div>
-        <div>⚖️ <strong>Level 92 (Halfway!)</strong> in ${lv92} hrs • <strong>Level 99</strong> in ${hrs} hrs</div>
+        <div>⚡ <strong>Level 2</strong> in ~${formatHoursMinutes(lv2Hrs)} • <strong>Level 5</strong> in ~${formatHoursMinutes(lv5Hrs)}</div>
+        <div>⚖️ <strong>Level 92 (50% XP)</strong> in ${formatHoursMinutes(lv92Hrs)} • <strong>Level 99</strong> in ${formatHoursMinutes(hrs)}</div>
       `;
     }
     document.getElementById('emoji-picker').addEventListener('click', (e) => {
@@ -1598,7 +1632,7 @@
       closeDrawer();
       const sk = state.skills[0];
       const oldLvl = getLevelFromXp(getSkillXp(sk));
-      sk.hoursLogged = +(sk.targetHours * (RS_XP_TABLE[92] / MAX_RS_XP) + 0.01).toFixed(2);
+      sk.hoursLogged = +(getHoursForLevel(92, sk.targetHours) + 0.01).toFixed(2);
       showLevelUpModal(sk, Math.min(oldLvl, 91), 92);
       saveState(); renderAll();
     });
