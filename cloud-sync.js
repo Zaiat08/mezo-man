@@ -1,17 +1,38 @@
 // =========================================================
-// MEZO MAN — FIREBASE FIRESTORE CLOUD SYNC (USERNAME + PIN)
+// MEZO MAN — FIREBASE CLOUD SYNC + FACULTY XP LEADERBOARDS
 // =========================================================
 (function initMezoCloudSync() {
   const ACCOUNT_KEY = 'mezoman_account_v1';
   const CLIENT_ID = 'dev_' + Math.random().toString(36).slice(2, 10);
 
+  const FACULTIES = [
+    { name: 'Dentistry', emoji: '🦷', color: '#38bdf8' },
+    { name: 'Pharmacy', emoji: '💊', color: '#34d399' },
+    { name: 'Physical Therapy', emoji: '🦴', color: '#22d3ee' },
+    { name: 'Biotechnology', emoji: '🧬', color: '#a855f7' },
+    { name: 'Nutrition & Food Technology', emoji: '🥗', color: '#84cc16' },
+    { name: 'Engineering', emoji: '⚙️', color: '#f97316' },
+    { name: 'Computer Science', emoji: '💻', color: '#3b82f6' },
+    { name: 'Management Sciences', emoji: '📊', color: '#eab308' },
+    { name: 'Mass Communication', emoji: '🎙️', color: '#ec4899' },
+    { name: 'Arts & Design', emoji: '🎨', color: '#f43f5e' },
+    { name: 'Languages', emoji: '🌍', color: '#14b8a6' }
+  ];
+  window.MEZO_FACULTIES = FACULTIES;
+
   let db = null;
   let currentAccount = null;
   let unsubscribeSnapshot = null;
+  let unsubscribeLeaderboard = null;
   let cloudPushTimer = null;
   let lastCloudTimestamp = 0;
+  let leaderboardEntries = [];
+  let studentFilterFaculty = 'ALL';
 
-  // Dynamically load Firebase Compat SDK when config is present
+  function getFacultyObj(name) {
+    return FACULTIES.find(f => f.name === name) || null;
+  }
+
   function loadScript(src) {
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
@@ -39,8 +60,44 @@
     return raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
   }
 
+  function computeLocalStats() {
+    if (typeof state === 'undefined' || !Array.isArray(state.skills)) {
+      return { totalXp: 0, totalLevel: 0, totalHours: 0 };
+    }
+    let totalXp = 0;
+    let totalHours = 0;
+    for (const sk of state.skills) {
+      totalHours += Number(sk.hoursLogged || 0);
+      if (typeof getSkillXp === 'function') totalXp += getSkillXp(sk);
+    }
+    const totalLevel = typeof getTotalLevel === 'function' ? getTotalLevel() : state.skills.length;
+    return {
+      totalXp: Math.round(totalXp),
+      totalLevel,
+      totalHours: +totalHours.toFixed(2)
+    };
+  }
+
+  function formatHoursCompact(hrs) {
+    const totalMins = Math.round(Math.max(0, Number(hrs) || 0) * 60);
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    if (h === 0) return `${m}m`;
+    return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  }
+
+  function buildFacultyOptionsHtml(selected, includePlaceholder = true) {
+    const opts = [];
+    if (includePlaceholder) {
+      opts.push(`<option value="" ${!selected ? 'selected' : ''}>Select your faculty...</option>`);
+    }
+    for (const f of FACULTIES) {
+      opts.push(`<option value="${f.name}" ${selected === f.name ? 'selected' : ''}>${f.emoji} ${f.name}</option>`);
+    }
+    return opts.join('');
+  }
+
   function injectCloudUi() {
-    // 1. Add Sign In / @username button to top header Actions
     const soundBtn = document.getElementById('sound-toggle-btn');
     if (soundBtn && !document.getElementById('account-sync-btn')) {
       const btn = document.createElement('button');
@@ -51,7 +108,6 @@
       soundBtn.parentNode.insertBefore(btn, soundBtn);
     }
 
-    // 2. Inject Account Sync Modal
     if (!document.getElementById('account-modal')) {
       const modal = document.createElement('div');
       modal.id = 'account-modal';
@@ -62,7 +118,7 @@
             <h3 class="text-xl font-black">☁️ Mezo Cloud Sync</h3>
             <button id="close-account-modal" class="p-1.5 rounded-lg themed-elevated hover:opacity-80 text-sm font-bold">✕</button>
           </div>
-          <p class="text-xs text-muted mb-4">Enter a username &amp; PIN to sync your skills, levels, themes, and timers live between your computer and iPhone.</p>
+          <p class="text-xs text-muted mb-4">Enter a username, PIN, and your faculty to sync across devices and compete on the Faculty XP Leaderboard.</p>
           <form id="account-login-form" class="space-y-3">
             <div>
               <label class="block text-xs font-bold uppercase text-muted mb-1">Username</label>
@@ -71,6 +127,12 @@
             <div>
               <label class="block text-xs font-bold uppercase text-muted mb-1">PIN / Passcode (4+ characters)</label>
               <input id="account-pin-input" type="password" required minlength="4" maxlength="32" autocomplete="current-password" placeholder="••••" class="w-full themed-elevated rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase text-muted mb-1">Faculty</label>
+              <select id="account-faculty-input" class="w-full themed-elevated rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500">
+                ${buildFacultyOptionsHtml('', true)}
+              </select>
             </div>
             <div id="account-error-box" class="hidden p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-500 text-xs font-bold"></div>
             <button id="account-submit-btn" type="submit" class="btn-3d w-full py-3 rounded-xl bg-blue-600 text-white font-black text-sm">Link &amp; Sync Account</button>
@@ -83,6 +145,12 @@
                 <div id="account-connected-name" class="text-base font-black text-emerald-500">@user</div>
               </div>
               <span id="account-status-pill" class="text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500">● Live Sync</span>
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase text-muted mb-1">Your Faculty</label>
+              <select id="account-connected-faculty" class="w-full themed-elevated rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500">
+                ${buildFacultyOptionsHtml('', true)}
+              </select>
             </div>
             <button id="account-force-sync-btn" type="button" class="btn-3d w-full py-2.5 rounded-xl bg-blue-600 text-white font-black text-sm">Sync Now ↻</button>
             <button id="account-signout-btn" type="button" class="w-full py-2.5 rounded-xl themed-elevated text-rose-500 font-bold text-xs hover:opacity-80">Sign Out / Switch Username</button>
@@ -100,8 +168,14 @@
     const connName = document.getElementById('account-connected-name');
     const loginForm = document.getElementById('account-login-form');
     const connView = document.getElementById('account-connected-view');
-    if (!dot || !lbl) return;
+    const connFac = document.getElementById('account-connected-faculty');
+    const loginFac = document.getElementById('account-faculty-input');
+    const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
 
+    if (connFac) connFac.value = myFac;
+    if (loginFac && !loginFac.value && myFac) loginFac.value = myFac;
+
+    if (!dot || !lbl) return;
     if (currentAccount) {
       dot.textContent = '🟢';
       lbl.textContent = `@${currentAccount.username}`;
@@ -130,6 +204,22 @@
     if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
   }
 
+  function pushLeaderboardSummary() {
+    if (!db || !currentAccount || typeof state === 'undefined') return;
+    const stats = computeLocalStats();
+    db.collection('leaderboard').doc(currentAccount.username).set({
+      username: currentAccount.username,
+      faculty: state.faculty || '',
+      totalXp: stats.totalXp,
+      totalLevel: stats.totalLevel,
+      totalHours: stats.totalHours,
+      appIcon: state.appIcon || '🛡️',
+      updatedAt: Date.now()
+    }, { merge: true }).catch((err) => {
+      console.warn('Leaderboard push error:', err);
+    });
+  }
+
   function pushStateToCloudNow() {
     if (!db || !currentAccount || typeof state === 'undefined') return;
     const now = Date.now();
@@ -143,6 +233,7 @@
       clientId: CLIENT_ID
     }, { merge: true }).then(() => {
       updateAccountHud('● Live Sync');
+      pushLeaderboardSummary();
     }).catch((err) => {
       console.warn('Cloud push error:', err);
       updateAccountHud('⚠ Offline (Queued)');
@@ -178,7 +269,169 @@
     }, (err) => console.warn('Snapshot listener error:', err));
   }
 
-  async function linkAccount(rawUser, pin) {
+  function subscribeToLeaderboard() {
+    if (!db) return;
+    if (unsubscribeLeaderboard) unsubscribeLeaderboard();
+    unsubscribeLeaderboard = db.collection('leaderboard').onSnapshot((snap) => {
+      leaderboardEntries = [];
+      snap.forEach((doc) => {
+        const d = doc.data();
+        if (d && d.username) leaderboardEntries.push(d);
+      });
+      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
+        window.renderLeaderboardTab();
+      }
+    }, (err) => {
+      console.warn('Leaderboard listener error:', err);
+    });
+  }
+
+  // Render Faculty & Student XP Leaderboards
+  window.renderLeaderboardTab = function () {
+    const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
+    const facObj = getFacultyObj(myFac);
+
+    const emojiEl = document.getElementById('lb-my-faculty-emoji');
+    const nameEl = document.getElementById('lb-my-faculty-name');
+    const pickerEl = document.getElementById('lb-faculty-picker');
+    const filterEl = document.getElementById('lb-student-filter');
+    const syncCta = document.getElementById('lb-sync-cta');
+    const liveBadge = document.getElementById('lb-live-badge');
+
+    if (emojiEl) emojiEl.textContent = facObj ? facObj.emoji : '🎓';
+    if (nameEl) nameEl.textContent = facObj ? facObj.name : 'Choose your faculty';
+    if (pickerEl) pickerEl.innerHTML = buildFacultyOptionsHtml(myFac, true);
+    if (filterEl) {
+      filterEl.innerHTML = `<option value="ALL" ${studentFilterFaculty === 'ALL' ? 'selected' : ''}>All Faculties</option>` +
+        buildFacultyOptionsHtml(studentFilterFaculty === 'ALL' ? '' : studentFilterFaculty, false);
+    }
+    if (syncCta) syncCta.classList.toggle('hidden', !!currentAccount);
+    if (liveBadge) {
+      if (db && leaderboardEntries.length > 0) {
+        liveBadge.textContent = `● Live (${leaderboardEntries.length} ${leaderboardEntries.length === 1 ? 'student' : 'students'})`;
+        liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500';
+      } else if (db) {
+        liveBadge.textContent = '● Connected';
+        liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500';
+      } else {
+        liveBadge.textContent = 'Local Preview';
+        liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted';
+      }
+    }
+
+    // Merge live cloud entries with local user's current live stats so your own XP is always up-to-date
+    const combined = leaderboardEntries.map(e => ({ ...e }));
+    const localStats = computeLocalStats();
+    const myUsername = currentAccount ? currentAccount.username : 'you (local)';
+    const existingIdx = combined.findIndex(e => e.username === myUsername);
+    const localEntry = {
+      username: myUsername,
+      faculty: myFac,
+      totalXp: localStats.totalXp,
+      totalLevel: localStats.totalLevel,
+      totalHours: localStats.totalHours,
+      appIcon: (typeof state !== 'undefined' && state.appIcon) ? state.appIcon : '🛡️'
+    };
+    if (existingIdx >= 0) combined[existingIdx] = localEntry;
+    else combined.push(localEntry);
+
+    // 1. Aggregate Faculty XP Standings
+    const facTotals = FACULTIES.map(f => {
+      const members = combined.filter(e => e.faculty === f.name);
+      const totalXp = members.reduce((s, m) => s + (Number(m.totalXp) || 0), 0);
+      const totalHours = members.reduce((s, m) => s + (Number(m.totalHours) || 0), 0);
+      return {
+        ...f,
+        totalXp,
+        totalHours,
+        memberCount: members.length
+      };
+    }).sort((a, b) => b.totalXp - a.totalXp || b.memberCount - a.memberCount);
+
+    const topFacXp = Math.max(1, facTotals[0] ? facTotals[0].totalXp : 1);
+    const facListEl = document.getElementById('faculty-leaderboard-list');
+    if (facListEl) {
+      facListEl.innerHTML = facTotals.map((f, idx) => {
+        const rank = idx + 1;
+        const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+        const pct = f.totalXp > 0 ? Math.max(4, Math.round((f.totalXp / topFacXp) * 100)) : 0;
+        const isMine = f.name === myFac;
+        return `
+          <div class="p-3 rounded-2xl themed-elevated ${isMine ? 'ring-2 ring-blue-500' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-7 text-center font-black text-sm shrink-0">${medal}</span>
+                <span class="text-xl shrink-0">${f.emoji}</span>
+                <div class="min-w-0">
+                  <div class="font-black text-sm truncate">
+                    ${f.name} ${isMine ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white">YOURS</span>' : ''}
+                  </div>
+                  <div class="text-[11px] text-muted">${f.memberCount} ${f.memberCount === 1 ? 'student' : 'students'} • ${formatHoursCompact(f.totalHours)} logged</div>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-black text-sm text-blue-600">${f.totalXp.toLocaleString()} XP</div>
+              </div>
+            </div>
+            <div class="w-full h-2 rounded-full bg-black/10 overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${f.color};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // 2. Render Top Students Leaderboard
+    const filteredStudents = combined
+      .filter(s => studentFilterFaculty === 'ALL' || s.faculty === studentFilterFaculty)
+      .sort((a, b) => (b.totalXp || 0) - (a.totalXp || 0));
+
+    const stuListEl = document.getElementById('student-leaderboard-list');
+    if (stuListEl) {
+      if (filteredStudents.length === 0) {
+        stuListEl.innerHTML = '<div class="p-4 rounded-xl themed-elevated text-xs text-muted text-center">No students in this faculty yet. Be the first!</div>';
+      } else {
+        stuListEl.innerHTML = filteredStudents.slice(0, 50).map((s, idx) => {
+          const rank = idx + 1;
+          const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+          const isMe = s.username === myUsername;
+          const fObj = getFacultyObj(s.faculty);
+          return `
+            <div class="p-3 rounded-xl themed-elevated flex items-center justify-between gap-3 ${isMe ? 'ring-2 ring-blue-500' : ''}">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-7 text-center font-black text-sm shrink-0">${medal}</span>
+                <span class="text-xl shrink-0">${s.appIcon || '🛡️'}</span>
+                <div class="min-w-0">
+                  <div class="font-black text-sm truncate">
+                    @${s.username} ${isMe ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500 text-white">YOU</span>' : ''}
+                  </div>
+                  <div class="text-[11px] text-muted truncate">${fObj ? `${fObj.emoji} ${fObj.name}` : 'No faculty selected'} • Total Lv ${s.totalLevel || 1}</div>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-black text-sm text-blue-600">${(s.totalXp || 0).toLocaleString()} XP</div>
+                <div class="text-[11px] text-muted">${formatHoursCompact(s.totalHours || 0)}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  };
+
+  function setFaculty(facultyName) {
+    if (typeof state === 'undefined') return;
+    state.faculty = facultyName || '';
+    if (typeof window.saveState === 'function') window.saveState();
+    else {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      window.scheduleCloudPush();
+    }
+    updateAccountHud();
+    if (state.activeTab === 'leaderboard') window.renderLeaderboardTab();
+  }
+
+  async function linkAccount(rawUser, pin, chosenFaculty) {
     const errBox = document.getElementById('account-error-box');
     const btn = document.getElementById('account-submit-btn');
     errBox.classList.add('hidden');
@@ -217,10 +470,12 @@
             ...data.state,
             settings: { ...defaultState().settings, ...(data.state.settings || {}) }
           };
+          if (chosenFaculty && !state.faculty) state.faculty = chosenFaculty;
           lastCloudTimestamp = data.updatedAt || Date.now();
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
         }
       } else {
+        if (chosenFaculty) state.faculty = chosenFaculty;
         const now = Date.now();
         lastCloudTimestamp = now;
         await ref.set({
@@ -235,12 +490,13 @@
       currentAccount = { username, pinHash };
       try { localStorage.setItem(ACCOUNT_KEY, JSON.stringify(currentAccount)); } catch (e) {}
       subscribeToProfile(username);
+      pushLeaderboardSummary();
       updateAccountHud('● Live Sync');
       closeAccountModal();
       if (typeof renderAll === 'function') renderAll();
     } catch (e) {
       console.error(e);
-      errBox.textContent = 'Could not reach Firestore. Make sure Firestore Database is created in Firebase Console (Test mode).';
+      errBox.textContent = 'Could not reach Firestore. Make sure Firestore Database is created in Firebase Console.';
       errBox.classList.remove('hidden');
     } finally {
       btn.disabled = false;
@@ -251,7 +507,6 @@
   async function bootCloudSync() {
     injectCloudUi();
 
-    // Hook into Mezo Man's saveState automatically
     if (typeof window.saveState === 'function') {
       const origSave = window.saveState;
       window.saveState = function () {
@@ -270,8 +525,12 @@
       e.preventDefault();
       linkAccount(
         document.getElementById('account-username-input').value,
-        document.getElementById('account-pin-input').value
+        document.getElementById('account-pin-input').value,
+        document.getElementById('account-faculty-input').value
       );
+    });
+    document.getElementById('account-connected-faculty').addEventListener('change', (e) => {
+      setFaculty(e.target.value);
     });
     document.getElementById('account-force-sync-btn').addEventListener('click', () => {
       pushStateToCloudNow();
@@ -286,9 +545,21 @@
         localStorage.removeItem(ACCOUNT_KEY + '_skipped');
       } catch (e) {}
       updateAccountHud();
+      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') window.renderLeaderboardTab();
     });
 
-    // Load Firebase SDK if user filled in firebase-config.js
+    // Leaderboard tab listeners
+    const lbPicker = document.getElementById('lb-faculty-picker');
+    if (lbPicker) lbPicker.addEventListener('change', (e) => setFaculty(e.target.value));
+    const lbFilter = document.getElementById('lb-student-filter');
+    if (lbFilter) lbFilter.addEventListener('change', (e) => {
+      studentFilterFaculty = e.target.value;
+      window.renderLeaderboardTab();
+    });
+    const lbSyncCta = document.getElementById('lb-sync-cta');
+    if (lbSyncCta) lbSyncCta.addEventListener('click', openAccountModal);
+
+    // Load Firebase SDK
     const cfg = window.MEZO_FIREBASE_CONFIG;
     if (cfg && cfg.apiKey && !String(cfg.apiKey).includes('PASTE_YOUR')) {
       try {
@@ -297,6 +568,7 @@
         if (!firebase.apps.length) firebase.initializeApp(cfg);
         db = firebase.firestore();
         db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+        subscribeToLeaderboard();
       } catch (e) {
         console.warn('Firebase load error:', e);
       }
@@ -322,17 +594,21 @@
                 ...data.state,
                 settings: { ...defaultState().settings, ...(data.state.settings || {}) }
               };
-              lastCloudTimestamp = data.updatedAt || Date.now();
               try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
               if (typeof renderAll === 'function') renderAll();
             }
           }
           subscribeToProfile(savedAcc.username);
+          pushLeaderboardSummary();
           updateAccountHud('● Live Sync');
         }).catch(() => updateAccountHud('⚠ Offline'));
       }
     } else if (!localStorage.getItem(ACCOUNT_KEY + '_skipped')) {
       openAccountModal();
+    }
+
+    if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
+      window.renderLeaderboardTab();
     }
   }
 

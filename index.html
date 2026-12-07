@@ -266,7 +266,7 @@
         </button>
 
         <button id="app-icon-btn" title="Change App Icon in Armory" class="w-11 h-11 rounded-xl overflow-hidden shadow-md border-2 border-blue-500 bg-sky-100 hover:scale-105 transition relative flex items-center justify-center">
-          <img src="./assets/mezo-hero.jpg" alt="Mezo Man" class="w-full h-full object-cover" />
+          <img src="./mezo-hero.jpg" alt="Mezo Man" class="w-full h-full object-cover" />
           <span id="header-app-icon" class="absolute -bottom-0.5 -right-0.5 text-xs bg-white rounded-full px-0.5 shadow">🛡️</span>
         </button>
 
@@ -315,6 +315,9 @@
       <button data-tab="analytics" class="tab-btn px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap">
         <span>📈</span> XP Curve &amp; Logs
       </button>
+      <button data-tab="leaderboard" class="tab-btn px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap">
+        <span>🏆</span> Faculty Ranks
+      </button>
       <button data-tab="armory" class="tab-btn px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 transition whitespace-nowrap">
         <span>👑</span> Rewards &amp; Armory
         <span id="unlock-badge-count" class="text-[11px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white font-black">0</span>
@@ -328,7 +331,7 @@
         <!-- Mezo Man Companion Card -->
         <div class="lg:col-span-5 themed-card rounded-2xl p-4 sm:p-5 flex items-center gap-4 relative overflow-hidden">
           <div class="relative shrink-0">
-            <img id="mascot-avatar-img" src="./assets/mezo-hero.jpg" alt="Mezo Man" class="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border-2 border-blue-500 shadow-lg mezo-bounce cursor-pointer" />
+            <img id="mascot-avatar-img" src="./mezo-hero.jpg" alt="Mezo Man" class="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border-2 border-blue-500 shadow-lg mezo-bounce cursor-pointer" />
             <span class="absolute -bottom-1.5 -right-1.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shadow">MEZO MAN</span>
           </div>
           <div class="flex-1 min-w-0">
@@ -380,7 +383,7 @@
       <!-- Next Level Unlock Teaser Bar -->
       <div class="themed-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <img src="./assets/mezo-cheer.jpg" alt="Mezo Reward" class="w-10 h-10 rounded-xl object-cover border border-amber-400" />
+          <img src="./mezo-cheer.jpg" alt="Mezo Reward" class="w-10 h-10 rounded-xl object-cover border border-amber-400" />
           <div>
             <div class="text-sm font-black">Level-Gated Progression</div>
             <div id="next-unlock-text" class="text-xs text-muted">Keep leveling up to unlock new Themes, Icons &amp; Capes!</div>
@@ -448,11 +451,53 @@
         <div id="capes-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
       </div>
     </section>
+
+    <!-- TAB 4: FACULTIES & XP LEADERBOARDS -->
+    <section id="tab-leaderboard" class="hidden space-y-5">
+      <!-- Your Faculty Banner -->
+      <div class="themed-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div id="lb-my-faculty-emoji" class="w-12 h-12 rounded-2xl themed-elevated flex items-center justify-center text-2xl shrink-0">🎓</div>
+          <div>
+            <div class="text-xs font-bold uppercase text-muted">Your Faculty</div>
+            <div id="lb-my-faculty-name" class="text-base sm:text-lg font-black">Choose your faculty</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="lb-faculty-picker" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+          <button id="lb-sync-cta" class="hidden btn-3d px-3.5 py-2 rounded-xl bg-blue-600 text-white font-black text-xs">☁️ Sign In to Compete</button>
+        </div>
+      </div>
+
+      <!-- Faculty Wars Leaderboard -->
+      <div class="themed-card rounded-2xl p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-lg font-black">🏆 Faculty XP Leaderboard</h2>
+            <p class="text-xs text-muted">Combined XP across all students in each faculty — live from Firebase!</p>
+          </div>
+          <span id="lb-live-badge" class="text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted">Local Preview</span>
+        </div>
+        <div id="faculty-leaderboard-list" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Top Students Leaderboard -->
+      <div class="themed-card rounded-2xl p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-lg font-black">⚔️ Top Students by XP</h2>
+            <p class="text-xs text-muted">Filter by faculty or view the entire campus.</p>
+          </div>
+          <select id="lb-student-filter" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        </div>
+        <div id="student-leaderboard-list" class="space-y-2"></div>
+      </div>
+    </section>
   </div>
 
   <!-- MOBILE BOTTOM TAB BAR -->
   <nav id="mobile-tab-bar" aria-label="Mobile navigation" class="mobile-tab-bar md:hidden fixed bottom-0 left-0 right-0 z-40 shadow-2xl">
-    <div class="grid grid-cols-3 h-16 max-w-lg mx-auto">
+    <div class="grid grid-cols-4 h-16 max-w-lg mx-auto">
       <button data-tab="skills" class="mobile-tab-btn active flex flex-col items-center justify-center gap-0.5 font-extrabold text-[11px]">
         <span class="text-xl leading-none">⚔️</span>
         <span>Skills</span>
@@ -460,6 +505,10 @@
       <button data-tab="analytics" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 font-extrabold text-[11px]">
         <span class="text-xl leading-none">📈</span>
         <span>XP Curve</span>
+      </button>
+      <button data-tab="leaderboard" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 font-extrabold text-[11px]">
+        <span class="text-xl leading-none">🏆</span>
+        <span>Ranks</span>
       </button>
       <button data-tab="armory" class="mobile-tab-btn relative flex flex-col items-center justify-center gap-0.5 font-extrabold text-[11px]">
         <span class="text-xl leading-none relative">
@@ -473,7 +522,7 @@
 
   <!-- FLOATING MEZO MAN CHEERLEADER (Appears when timer is actively running!) -->
   <div id="floating-mezo" class="fixed bottom-24 md:bottom-4 right-4 z-40 hidden items-center gap-2.5 themed-card rounded-2xl p-2.5 pr-4 shadow-2xl border-2 border-emerald-500 active-grind-ring">
-    <img src="./assets/mezo-cheer.jpg" alt="Cheering Mezo Man" class="w-12 h-12 rounded-xl object-cover mezo-hyper" />
+    <img src="./mezo-cheer.jpg" alt="Cheering Mezo Man" class="w-12 h-12 rounded-xl object-cover mezo-hyper" />
     <div>
       <div class="text-[11px] font-black uppercase text-emerald-600">Grinding Live!</div>
       <div id="floating-mezo-text" class="text-xs font-bold">Go! Go! Go! +0 XP</div>
@@ -485,7 +534,7 @@
     <aside id="left-drawer-panel" class="themed-card w-80 sm:w-96 max-w-[90vw] h-full overflow-y-auto p-5 shadow-2xl flex flex-col gap-5 drawer-panel -translate-x-full border-r-2 border-t-0 border-b-0 border-l-0">
       <div class="flex items-center justify-between border-b pb-3" style="border-color: var(--border-color)">
         <div class="flex items-center gap-2.5">
-          <img src="./assets/mezo-hero.jpg" alt="Mezo Man" class="w-9 h-9 rounded-xl object-cover border border-blue-500" />
+          <img src="./mezo-hero.jpg" alt="Mezo Man" class="w-9 h-9 rounded-xl object-cover border border-blue-500" />
           <div>
             <div class="font-black text-base">Mezo Man Menu</div>
             <div class="text-[11px] text-muted">Settings, FAQ &amp; Guide</div>
@@ -594,7 +643,7 @@
   <div id="onboarding-modal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4">
     <div class="themed-card rounded-3xl max-w-md w-full p-6 text-center pop-in shadow-2xl border-2 border-blue-500">
       <div class="flex justify-center mb-3">
-        <img id="onboard-img" src="./assets/mezo-hero.jpg" alt="Mezo Man Guide" class="w-28 h-28 rounded-3xl object-cover border-4 border-amber-400 shadow-lg mezo-bounce" />
+        <img id="onboard-img" src="./mezo-hero.jpg" alt="Mezo Man Guide" class="w-28 h-28 rounded-3xl object-cover border-4 border-amber-400 shadow-lg mezo-bounce" />
       </div>
       <div id="onboard-step-badge" class="inline-block text-[11px] font-black uppercase tracking-widest px-3 py-1 rounded-full bg-blue-500/15 text-blue-600 mb-2">Step 1 of 4</div>
       <h3 id="onboard-title" class="text-xl font-black mb-2">Welcome to Mezo Man!</h3>
@@ -648,7 +697,7 @@
   <div id="levelup-modal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4">
     <div class="themed-card rounded-3xl max-w-md w-full p-6 text-center pop-in border-2 border-amber-400 shadow-2xl">
       <div class="flex justify-center mb-2">
-        <img src="./assets/mezo-cheer.jpg" alt="Mezo Man Celebrating" class="w-24 h-24 rounded-3xl object-cover border-4 border-amber-400 shadow-lg mezo-hyper" />
+        <img src="./mezo-cheer.jpg" alt="Mezo Man Celebrating" class="w-24 h-24 rounded-3xl object-cover border-4 border-amber-400 shadow-lg mezo-hyper" />
       </div>
       <div id="levelup-kicker" class="text-xs font-black uppercase tracking-widest text-amber-500 mb-1">LEVEL UP!</div>
       <h3 id="levelup-title" class="text-2xl font-black mb-2">Calculus Level 9!</h3>
@@ -792,22 +841,22 @@
       {
         title: "Welcome to Mezo Man!",
         desc: "Meet Mezo Man — your tiny, caped XP coach! Together, we'll turn your real-life studying, coding, and workouts into an addictive Level 99 RPG.",
-        img: "./assets/mezo-hero.jpg"
+        img: "./mezo-hero.jpg"
       },
       {
         title: "Create Skills & Set Mastery Hours",
         desc: "Add any skill like Calculus or Python and choose how many hours it takes to master. Our exponential XP curve makes early levels super fast!",
-        img: "./assets/mezo-hero.jpg"
+        img: "./mezo-hero.jpg"
       },
       {
         title: "Start & Stop to Earn Real XP",
         desc: "No spam-clicking buttons! Hit Start Grinding when you begin studying, watch XP drip live, and hit Stop & Bank XP when you finish.",
-        img: "./assets/mezo-cheer.jpg"
+        img: "./mezo-cheer.jpg"
       },
       {
         title: "Levels Rule Everything!",
         desc: "Themes, App Icons, and Mastery Capes are all locked behind real skill levels (Lv 15, 35, 60, 92 & 99). Open the ☰ menu anytime for Settings & FAQ!",
-        img: "./assets/mezo-cheer.jpg"
+        img: "./mezo-cheer.jpg"
       }
     ];
 
@@ -908,8 +957,8 @@
       const img = document.getElementById('mascot-avatar-img');
       if (img) {
         img.src = celebratePose
-          ? './assets/mezo-cheer.jpg'
-          : './assets/mezo-hero.jpg';
+          ? './mezo-cheer.jpg'
+          : './mezo-hero.jpg';
       }
     }
 
@@ -1081,6 +1130,7 @@
       });
       document.getElementById('tab-skills').classList.toggle('hidden', state.activeTab !== 'skills');
       document.getElementById('tab-analytics').classList.toggle('hidden', state.activeTab !== 'analytics');
+      document.getElementById('tab-leaderboard').classList.toggle('hidden', state.activeTab !== 'leaderboard');
       document.getElementById('tab-armory').classList.toggle('hidden', state.activeTab !== 'armory');
     }
 
@@ -1329,6 +1379,7 @@
       syncSettingsUI();
       if (state.activeTab === 'analytics') renderAnalytics();
       if (state.activeTab === 'armory') renderArmory();
+      if (state.activeTab === 'leaderboard' && typeof window.renderLeaderboardTab === 'function') window.renderLeaderboardTab();
       if (window.lucide) lucide.createIcons();
     }
 
