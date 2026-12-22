@@ -124,7 +124,7 @@
           <form id="account-login-form" class="space-y-3">
             <div>
               <label class="block text-xs font-bold uppercase text-muted mb-1">Username</label>
-              <input id="account-username-input" type="text" required minlength="2" maxlength="24" autocomplete="username" placeholder="e.g. zaiat" class="w-full themed-elevated rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <input id="account-username-input" type="text" required minlength="2" maxlength="24" autocomplete="username" placeholder="e.g. JohnDoe" class="w-full themed-elevated rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500" />
             </div>
             <div>
               <label class="block text-xs font-bold uppercase text-muted mb-1">PIN / Passcode (4+ characters)</label>
@@ -156,6 +156,28 @@
             </div>
             <button id="account-force-sync-btn" type="button" class="btn-3d w-full py-2.5 rounded-xl bg-blue-600 text-white font-black text-sm">Sync Now ↻</button>
             <button id="account-signout-btn" type="button" class="w-full py-2.5 rounded-xl themed-elevated text-rose-500 font-bold text-xs hover:opacity-80">Sign Out / Switch Username</button>
+            <button id="account-delete-open-btn" type="button" class="w-full py-2 rounded-xl border border-rose-500/40 text-rose-500 font-bold text-xs hover:bg-rose-500/10 transition">🗑️ Delete Account</button>
+            <div id="account-delete-panel" class="hidden p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/40 space-y-2.5">
+              <div class="text-xs font-black text-rose-500">⚠️ Permanently Delete Account</div>
+              <p class="text-[11px] text-muted leading-snug">This removes your cloud profile, leaderboard entry, and local progress.</p>
+              <div id="account-delete-step1" class="space-y-2">
+                <label class="block text-[11px] font-bold uppercase text-muted">Enter your PIN / Passcode to confirm</label>
+                <input id="account-delete-pin-input" type="password" autocomplete="current-password" placeholder="••••" class="w-full themed-elevated rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-rose-500" />
+                <div class="flex gap-2">
+                  <button id="account-delete-verify-btn" type="button" class="flex-1 py-2 rounded-xl bg-rose-600 text-white font-black text-xs hover:opacity-90">Confirm PIN</button>
+                  <button id="account-delete-cancel-btn" type="button" class="px-3 py-2 rounded-xl themed-elevated text-xs font-bold text-muted hover:opacity-80">Cancel</button>
+                </div>
+              </div>
+              <div id="account-delete-step2" class="hidden space-y-2">
+                <p class="text-[11px] font-bold text-rose-500">PIN verified. Hold the button below for 2 seconds to permanently delete your account.</p>
+                <button id="account-delete-hold-btn" type="button" style="user-select:none;-webkit-user-select:none;touch-action:none;" class="relative overflow-hidden w-full py-3 rounded-xl bg-rose-600/80 text-white font-black text-xs border border-rose-500 active:scale-[0.99] transition">
+                  <span id="account-delete-hold-fill" class="absolute inset-y-0 left-0 bg-rose-700 pointer-events-none" style="width:0%;"></span>
+                  <span id="account-delete-hold-label" class="relative z-10 pointer-events-none">Hold to Delete Account</span>
+                </button>
+                <button id="account-delete-cancel-btn2" type="button" class="w-full py-1.5 rounded-xl themed-elevated text-xs font-bold text-muted hover:opacity-80">Cancel</button>
+              </div>
+              <div id="account-delete-error" class="hidden p-2 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-500 text-xs font-bold"></div>
+            </div>
           </div>
         </div>
       `;
@@ -193,15 +215,55 @@
     }
   }
 
+  let verifiedDeletePinHash = null;
+  let deleteHoldRaf = null;
+  let isDeletingAccount = false;
+  const DELETE_HOLD_MS = 2000;
+
+  function cancelDeleteHold() {
+    if (deleteHoldRaf) {
+      cancelAnimationFrame(deleteHoldRaf);
+      deleteHoldRaf = null;
+    }
+    const fill = document.getElementById('account-delete-hold-fill');
+    const lbl = document.getElementById('account-delete-hold-label');
+    if (fill) fill.style.width = '0%';
+    if (lbl && !isDeletingAccount) lbl.textContent = 'Hold to Delete Account';
+  }
+
+  function resetDeleteAccountUi() {
+    isDeletingAccount = false;
+    verifiedDeletePinHash = null;
+    cancelDeleteHold();
+    const panel = document.getElementById('account-delete-panel');
+    const openBtn = document.getElementById('account-delete-open-btn');
+    const step1 = document.getElementById('account-delete-step1');
+    const step2 = document.getElementById('account-delete-step2');
+    const pinInput = document.getElementById('account-delete-pin-input');
+    const errBox = document.getElementById('account-delete-error');
+    const holdBtn = document.getElementById('account-delete-hold-btn');
+    const verifyBtn = document.getElementById('account-delete-verify-btn');
+    if (panel) panel.classList.add('hidden');
+    if (openBtn) openBtn.classList.remove('hidden');
+    if (step1) step1.classList.remove('hidden');
+    if (step2) step2.classList.add('hidden');
+    if (pinInput) pinInput.value = '';
+    if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+    if (holdBtn) holdBtn.disabled = false;
+    if (verifyBtn) { verifyBtn.disabled = false; verifyBtn.textContent = 'Confirm PIN'; }
+  }
+
   function openAccountModal() {
     const err = document.getElementById('account-error-box');
     if (err) err.classList.add('hidden');
+    resetDeleteAccountUi();
     updateAccountHud();
     const m = document.getElementById('account-modal');
     if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
   }
 
   function closeAccountModal() {
+    resetDeleteAccountUi();
     const m = document.getElementById('account-modal');
     if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
   }
@@ -552,9 +614,178 @@
         localStorage.removeItem(ACCOUNT_KEY);
         localStorage.removeItem(ACCOUNT_KEY + '_skipped');
       } catch (e) {}
+      resetDeleteAccountUi();
       updateAccountHud();
       if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') window.renderLeaderboardTab();
     });
+
+    // Delete Account flow (PIN verification -> 2-second Hold-to-Delete)
+    const delOpenBtn = document.getElementById('account-delete-open-btn');
+    const delPanel = document.getElementById('account-delete-panel');
+    const delStep1 = document.getElementById('account-delete-step1');
+    const delStep2 = document.getElementById('account-delete-step2');
+    const delPinInput = document.getElementById('account-delete-pin-input');
+    const delVerifyBtn = document.getElementById('account-delete-verify-btn');
+    const delCancelBtn = document.getElementById('account-delete-cancel-btn');
+    const delCancelBtn2 = document.getElementById('account-delete-cancel-btn2');
+    const delHoldBtn = document.getElementById('account-delete-hold-btn');
+    const delErrBox = document.getElementById('account-delete-error');
+
+    function showDeleteError(msg) {
+      if (!delErrBox) return;
+      delErrBox.textContent = msg;
+      delErrBox.classList.remove('hidden');
+    }
+
+    async function verifyDeletePin() {
+      if (!currentAccount || isDeletingAccount) return;
+      if (delErrBox) delErrBox.classList.add('hidden');
+      const pinVal = delPinInput ? delPinInput.value : '';
+      if (!pinVal) {
+        showDeleteError('Incorrect Pin, could not delete account');
+        return;
+      }
+
+      const candidateHash = hashPin(currentAccount.username, pinVal);
+      if (delVerifyBtn) {
+        delVerifyBtn.disabled = true;
+        delVerifyBtn.textContent = 'Checking...';
+      }
+
+      try {
+        let expectedHash = currentAccount.pinHash;
+        if (db) {
+          try {
+            const snap = await db.collection('profiles').doc(currentAccount.username).get();
+            if (snap.exists && snap.data() && snap.data().pinHash) {
+              expectedHash = snap.data().pinHash;
+            }
+          } catch (e) {
+            // Fall back to local cached pinHash if offline
+          }
+        }
+
+        if (candidateHash !== expectedHash) {
+          showDeleteError('Incorrect Pin, could not delete account');
+          if (delPinInput) delPinInput.select();
+          return;
+        }
+
+        verifiedDeletePinHash = candidateHash;
+        if (delStep1) delStep1.classList.add('hidden');
+        if (delStep2) delStep2.classList.remove('hidden');
+      } finally {
+        if (delVerifyBtn) {
+          delVerifyBtn.disabled = false;
+          delVerifyBtn.textContent = 'Confirm PIN';
+        }
+      }
+    }
+
+    async function executeAccountDeletion() {
+      if (!currentAccount || !verifiedDeletePinHash || isDeletingAccount) return;
+      isDeletingAccount = true;
+      const uname = currentAccount.username;
+      const lbl = document.getElementById('account-delete-hold-label');
+      const fill = document.getElementById('account-delete-hold-fill');
+      if (lbl) lbl.textContent = 'Deleting account...';
+      if (fill) fill.style.width = '100%';
+      if (delHoldBtn) delHoldBtn.disabled = true;
+      if (delErrBox) delErrBox.classList.add('hidden');
+
+      clearTimeout(cloudPushTimer);
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot();
+        unsubscribeSnapshot = null;
+      }
+
+      try {
+        if (db) {
+          const profRef = db.collection('profiles').doc(uname);
+          await profRef.set({ deleteConfirmHash: verifiedDeletePinHash }, { merge: true });
+          await profRef.delete();
+          await db.collection('leaderboard').doc(uname).delete().catch(() => {});
+        }
+
+        leaderboardEntries = leaderboardEntries.filter(e => e.username !== uname);
+        currentAccount = null;
+        try {
+          localStorage.removeItem(ACCOUNT_KEY);
+          localStorage.removeItem(ACCOUNT_KEY + '_skipped');
+          if (typeof STORAGE_KEY !== 'undefined') localStorage.removeItem(STORAGE_KEY);
+        } catch (e) {}
+
+        if (typeof defaultState === 'function') {
+          state = defaultState();
+        }
+        resetDeleteAccountUi();
+        updateAccountHud();
+        closeAccountModal();
+        if (typeof renderAll === 'function') renderAll();
+      } catch (err) {
+        console.error('Delete account error:', err);
+        isDeletingAccount = false;
+        if (delHoldBtn) delHoldBtn.disabled = false;
+        cancelDeleteHold();
+        showDeleteError('Could not delete from Firestore. Check your connection or Firestore delete rules.');
+        if (currentAccount) subscribeToProfile(currentAccount.username);
+      }
+    }
+
+    if (delOpenBtn) {
+      delOpenBtn.addEventListener('click', () => {
+        resetDeleteAccountUi();
+        delOpenBtn.classList.add('hidden');
+        if (delPanel) delPanel.classList.remove('hidden');
+        if (delPinInput) delPinInput.focus();
+      });
+    }
+    if (delCancelBtn) delCancelBtn.addEventListener('click', resetDeleteAccountUi);
+    if (delCancelBtn2) delCancelBtn2.addEventListener('click', resetDeleteAccountUi);
+    if (delVerifyBtn) delVerifyBtn.addEventListener('click', verifyDeletePin);
+    if (delPinInput) {
+      delPinInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          verifyDeletePin();
+        }
+      });
+    }
+    if (delHoldBtn) {
+      const startHold = (e) => {
+        if (isDeletingAccount || !verifiedDeletePinHash) return;
+        e.preventDefault();
+        cancelDeleteHold();
+        const startedAt = performance.now();
+        const fill = document.getElementById('account-delete-hold-fill');
+        const lbl = document.getElementById('account-delete-hold-label');
+
+        const tick = (now) => {
+          const elapsed = now - startedAt;
+          const pct = Math.min(100, (elapsed / DELETE_HOLD_MS) * 100);
+          if (fill) fill.style.width = `${pct}%`;
+          const remaining = Math.max(0, (DELETE_HOLD_MS - elapsed) / 1000);
+          if (lbl) lbl.textContent = `Keep holding... (${remaining.toFixed(1)}s)`;
+          if (elapsed >= DELETE_HOLD_MS) {
+            deleteHoldRaf = null;
+            executeAccountDeletion();
+          } else {
+            deleteHoldRaf = requestAnimationFrame(tick);
+          }
+        };
+        deleteHoldRaf = requestAnimationFrame(tick);
+      };
+
+      const stopHold = () => {
+        if (!isDeletingAccount) cancelDeleteHold();
+      };
+
+      delHoldBtn.addEventListener('pointerdown', startHold);
+      delHoldBtn.addEventListener('pointerup', stopHold);
+      delHoldBtn.addEventListener('pointerleave', stopHold);
+      delHoldBtn.addEventListener('pointercancel', stopHold);
+      delHoldBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
 
     // Leaderboard tab listeners
     const lbPicker = document.getElementById('lb-faculty-picker');
