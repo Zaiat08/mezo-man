@@ -24,7 +24,13 @@
   let currentAccount = null;
   let unsubscribeSnapshot = null;
   let cloudPushTimer = null;
+  let hasPendingCloudPush = false;
   let lastCloudTimestamp = 0;
+  let lastPushedStateJson = '';
+  const CLOUD_PUSH_DEBOUNCE_MS = 2500;
+  const LB_PUSH_SIG_KEY = 'mezoman_lb_sig_v1';
+  let lastPushedLbSig = '';
+  try { lastPushedLbSig = localStorage.getItem(LB_PUSH_SIG_KEY) || ''; } catch (e) {}
   const LEADERBOARD_CACHE_KEY = 'mezoman_lb_cache_v1';
   const LEADERBOARD_TTL_MS = 10 * 60 * 1000; // Strict 10-minute cooldown (persisted across reloads)
   let leaderboardEntries = [];
@@ -309,9 +315,23 @@
     if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
   }
 
-  function pushLeaderboardSummary() {
+  function pushLeaderboardSummary(force = false) {
     if (!db || !currentAccount || typeof state === 'undefined') return;
     const stats = computeLocalStats();
+    const sig = JSON.stringify({
+      u: currentAccount.username,
+      f: state.faculty || '',
+      h: stats.totalHours,
+      ms: stats.monthStartHours,
+      mh: stats.monthlyHours,
+      mk: stats.monthlyKey,
+      lv: stats.totalLevel,
+      ic: state.appIcon || '🛡️'
+    });
+    if (!force && sig === lastPushedLbSig) return;
+    const prevSig = lastPushedLbSig;
+    lastPushedLbSig = sig;
+    try { localStorage.setItem(LB_PUSH_SIG_KEY, sig); } catch (e) {}
     db.collection('leaderboard').doc('all').set({
       entries: {
         [currentAccount.username]: {
@@ -328,25 +348,38 @@
         }
       }
     }, { merge: true }).catch((err) => {
+      lastPushedLbSig = prevSig;
+      try { localStorage.setItem(LB_PUSH_SIG_KEY, prevSig); } catch (e) {}
       console.warn('Leaderboard push error:', err);
     });
   }
 
-  function pushStateToCloudNow() {
+  function pushStateToCloudNow(force = false) {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    hasPendingCloudPush = false;
     if (!db || !currentAccount || typeof state === 'undefined') return;
+    const serialized = JSON.stringify(state);
+    if (!force && serialized === lastPushedStateJson) {
+      pushLeaderboardSummary(false);
+      return;
+    }
     const now = Date.now();
     lastCloudTimestamp = now;
+    const prevJson = lastPushedStateJson;
+    lastPushedStateJson = serialized;
     updateAccountHud('↻ Syncing...');
     db.collection('profiles').doc(currentAccount.username).set({
       username: currentAccount.username,
       pinHash: currentAccount.pinHash,
-      state: JSON.parse(JSON.stringify(state)),
+      state: JSON.parse(serialized),
       updatedAt: now,
       clientId: CLIENT_ID
     }, { merge: true }).then(() => {
       updateAccountHud('● Live Sync');
-      pushLeaderboardSummary();
+      pushLeaderboardSummary(force);
     }).catch((err) => {
+      lastPushedStateJson = prevJson;
       console.warn('Cloud push error:', err);
       updateAccountHud('⚠ Offline (Queued)');
     });
@@ -354,21 +387,29 @@
 
   window.scheduleCloudPush = function () {
     if (!db || !currentAccount) return;
+    hasPendingCloudPush = true;
     clearTimeout(cloudPushTimer);
-    cloudPushTimer = setTimeout(pushStateToCloudNow, 350);
+    cloudPushTimer = setTimeout(() => pushStateToCloudNow(false), CLOUD_PUSH_DEBOUNCE_MS);
   };
 
   function subscribeToProfile(username) {
     if (!db) return;
     if (unsubscribeSnapshot) unsubscribeSnapshot();
+    let isFirstSnapshot = true;
     unsubscribeSnapshot = db.collection('profiles').doc(username).onSnapshot((doc) => {
-      if (!doc.exists) return;
+      const first = isFirstSnapshot;
+      isFirstSnapshot = false;
+      if (!doc.exists) {
+        if (first) updateAccountHud('● Live Sync');
+        return;
+      }
       const data = doc.data();
       if (!data || !data.state) return;
-      if (data.clientId === CLIENT_ID) return;
-      if ((data.updatedAt || 0) <= lastCloudTimestamp) return;
+      if (!first && data.clientId === CLIENT_ID) return;
+      if (!first && (data.updatedAt || 0) <= lastCloudTimestamp) return;
+      if (currentAccount && data.pinHash && data.pinHash !== currentAccount.pinHash) return;
       lastCloudTimestamp = data.updatedAt || Date.now();
-      if (typeof state !== 'undefined' && typeof defaultState === 'function') {
+      if (typeof state !== 'undefined' && typeof defaultState === 'function' && Array.isArray(data.state.skills)) {
         state = {
           ...defaultState(),
           ...data.state,
@@ -376,11 +417,16 @@
           settings: { ...defaultState().settings, ...(data.state.settings || {}) }
         };
         if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+        lastPushedStateJson = JSON.stringify(state);
+        try { localStorage.setItem(STORAGE_KEY, lastPushedStateJson); } catch (e) {}
         if (typeof renderAll === 'function') renderAll();
       }
       updateAccountHud('● Live Sync');
-    }, (err) => console.warn('Snapshot listener error:', err));
+      if (first) pushLeaderboardSummary(false);
+    }, (err) => {
+      console.warn('Snapshot listener error:', err);
+      updateAccountHud('⚠ Offline');
+    });
   }
 
   async function fetchLeaderboard() {
@@ -720,20 +766,34 @@
       setFaculty(e.target.value);
     });
     document.getElementById('account-force-sync-btn').addEventListener('click', () => {
-      pushStateToCloudNow();
+      pushStateToCloudNow(true);
       closeAccountModal();
     });
     document.getElementById('account-signout-btn').addEventListener('click', () => {
+      clearTimeout(cloudPushTimer);
+      hasPendingCloudPush = false;
+      lastPushedStateJson = '';
+      lastPushedLbSig = '';
       if (unsubscribeSnapshot) unsubscribeSnapshot();
       unsubscribeSnapshot = null;
       currentAccount = null;
       try {
         localStorage.removeItem(ACCOUNT_KEY);
         localStorage.removeItem(ACCOUNT_KEY + '_skipped');
+        localStorage.removeItem(LB_PUSH_SIG_KEY);
       } catch (e) {}
       resetDeleteAccountUi();
       updateAccountHud();
       if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') window.renderLeaderboardTab();
+    });
+
+    // Flush any pending debounced profile write immediately if user leaves/backgrounds the app
+    const flushPendingPush = () => {
+      if (hasPendingCloudPush) pushStateToCloudNow(false);
+    };
+    window.addEventListener('pagehide', flushPendingPush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flushPendingPush();
     });
 
     // Delete Account flow (PIN verification -> 2-second Hold-to-Delete)
@@ -833,10 +893,14 @@
             fetchedAt: lastLeaderboardFetchAt
           }));
         } catch (e) {}
+        hasPendingCloudPush = false;
+        lastPushedStateJson = '';
+        lastPushedLbSig = '';
         currentAccount = null;
         try {
           localStorage.removeItem(ACCOUNT_KEY);
           localStorage.removeItem(ACCOUNT_KEY + '_skipped');
+          localStorage.removeItem(LB_PUSH_SIG_KEY);
           if (typeof STORAGE_KEY !== 'undefined') localStorage.removeItem(STORAGE_KEY);
         } catch (e) {}
 
@@ -958,25 +1022,8 @@
       currentAccount = savedAcc;
       updateAccountHud('↻ Connecting...');
       if (db) {
-        db.collection('profiles').doc(savedAcc.username).get().then((snap) => {
-          if (snap.exists) {
-            const data = snap.data();
-            if (data.pinHash === savedAcc.pinHash && data.state && Array.isArray(data.state.skills) && typeof defaultState === 'function') {
-              state = {
-                ...defaultState(),
-                ...data.state,
-                dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
-                settings: { ...defaultState().settings, ...(data.state.settings || {}) }
-              };
-              if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
-              try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-              if (typeof renderAll === 'function') renderAll();
-            }
-          }
-          subscribeToProfile(savedAcc.username);
-          pushLeaderboardSummary();
-          updateAccountHud('● Live Sync');
-        }).catch(() => updateAccountHud('⚠ Offline'));
+        // Single startup read via onSnapshot (0 startup writes unless leaderboard stats changed)
+        subscribeToProfile(savedAcc.username);
       }
     } else if (!localStorage.getItem(ACCOUNT_KEY + '_skipped')) {
       openAccountModal();
