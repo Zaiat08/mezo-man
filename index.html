@@ -552,12 +552,25 @@
         </div>
       </div>
 
+      <!-- Monthly vs Lifetime Toggle Switch -->
+      <div class="themed-card rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="inline-flex p-1 rounded-xl themed-elevated" role="tablist" aria-label="Leaderboard timeframe">
+          <button id="lb-mode-monthly" type="button" data-lb-mode="monthly" role="tab" aria-selected="true" class="px-4 py-1.5 rounded-lg text-xs sm:text-sm font-black transition bg-blue-600 text-white shadow">
+            📅 Monthly
+          </button>
+          <button id="lb-mode-lifetime" type="button" data-lb-mode="lifetime" role="tab" aria-selected="false" class="px-4 py-1.5 rounded-lg text-xs sm:text-sm font-black transition text-muted hover:opacity-90">
+            ♾️ Lifetime
+          </button>
+        </div>
+        <div id="lb-period-info" class="text-xs font-bold text-muted">Resets on the 1st of every month</div>
+      </div>
+
       <!-- Faculty Wars Leaderboard -->
       <div class="themed-card rounded-2xl p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 class="text-lg font-black">🏆 Faculty Time Leaderboard</h2>
-            <p class="text-xs text-muted">Ranked by total hours &amp; minutes logged across each faculty — fair across any skill goal!</p>
+            <h2 id="lb-faculty-heading" class="text-lg font-black">🏆 Faculty Monthly Leaderboard</h2>
+            <p id="lb-faculty-subtitle" class="text-xs text-muted">Ranked by hours &amp; minutes logged this month — resets on the 1st!</p>
           </div>
           <div class="flex items-center gap-2">
             <span id="lb-live-badge" class="text-[11px] font-black px-2.5 py-1 rounded-full themed-elevated text-muted">Local Preview</span>
@@ -571,8 +584,8 @@
       <div class="themed-card rounded-2xl p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 class="text-lg font-black">⚔️ Top Students by Time Logged</h2>
-            <p class="text-xs text-muted">Filter by faculty or view the entire campus.</p>
+            <h2 id="lb-student-heading" class="text-lg font-black">⚔️ Top Students — Monthly</h2>
+            <p id="lb-student-subtitle" class="text-xs text-muted">Filter by faculty or view the entire campus.</p>
           </div>
           <select id="lb-student-filter" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
         </div>
@@ -945,6 +958,9 @@
         onboarded: false,
         streakDays: 0,
         dailyActivity: {},
+        lifetimeHours: 0,
+        monthStartHours: 0,
+        monthlyKey: '',
         combo: 1.0,
         activeTab: 'skills',
         selectedChartSkillId: 'calc',
@@ -973,6 +989,67 @@
       };
     }
 
+    // Local timezone YYYY-MM-DD & YYYY-MM helpers (never UTC, so midnight & DD=01 resets match your clock)
+    function getLocalDateKey(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getLocalMonthKey(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      return `${y}-${m}`;
+    }
+
+    // Bulletproof monotonic lifetimeHours + monthStartHours baseline (auto-resets when DD=01 changes YYYY-MM)
+    function syncMonthlyBaseline(targetState = state) {
+      if (!targetState || typeof targetState !== 'object') {
+        return { lifetimeHours: 0, monthStartHours: 0, monthlyHours: 0, monthlyKey: getLocalMonthKey() };
+      }
+      const curMonthKey = getLocalMonthKey();
+      const skills = Array.isArray(targetState.skills) ? targetState.skills : [];
+      const skillsSum = skills.reduce((s, sk) => s + Math.max(0, Number(sk.hoursLogged) || 0), 0);
+      const activity = (targetState.dailyActivity && typeof targetState.dailyActivity === 'object') ? targetState.dailyActivity : {};
+      let activitySum = 0;
+      let curMonthActivitySum = 0;
+      const prefix = curMonthKey + '-';
+      for (const [k, v] of Object.entries(activity)) {
+        const hrs = Math.max(0, Number(v) || 0);
+        activitySum += hrs;
+        if (k.startsWith(prefix)) curMonthActivitySum += hrs;
+      }
+
+      const storedLifetime = Math.max(0, Number(targetState.lifetimeHours) || 0);
+      targetState.lifetimeHours = +Math.max(storedLifetime, skillsSum, activitySum).toFixed(4);
+
+      if (!targetState.monthlyKey) {
+        // First-time init or migration from older save: preserve any hours already logged this month
+        targetState.monthStartHours = +Math.max(0, targetState.lifetimeHours - curMonthActivitySum).toFixed(4);
+        targetState.monthlyKey = curMonthKey;
+      } else if (targetState.monthlyKey !== curMonthKey) {
+        // New month arrived (DD = 01): snapshot baseline to current lifetime so This Month resets to 0
+        targetState.monthStartHours = targetState.lifetimeHours;
+        targetState.monthlyKey = curMonthKey;
+      }
+
+      if (typeof targetState.monthStartHours !== 'number' || !isFinite(targetState.monthStartHours) || targetState.monthStartHours < 0) {
+        targetState.monthStartHours = targetState.lifetimeHours;
+      }
+      if (targetState.monthStartHours > targetState.lifetimeHours) {
+        targetState.monthStartHours = targetState.lifetimeHours;
+      }
+
+      return {
+        lifetimeHours: targetState.lifetimeHours,
+        monthStartHours: targetState.monthStartHours,
+        monthlyHours: +Math.max(0, targetState.lifetimeHours - targetState.monthStartHours).toFixed(4),
+        monthlyKey: targetState.monthlyKey
+      };
+    }
+    window.syncMonthlyBaseline = syncMonthlyBaseline;
+
     let state = defaultState();
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -989,17 +1066,11 @@
         }
       }
     } catch (e) {}
+    syncMonthlyBaseline(state);
 
     function saveState() {
+      syncMonthlyBaseline(state);
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-    }
-
-    // Local timezone YYYY-MM-DD helpers (never UTC, so midnight resets match your clock)
-    function getLocalDateKey(date = new Date()) {
-      const y = date.getFullYear();
-      const m = String(date.getMonth() + 1).padStart(2, '0');
-      const d = String(date.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
     }
 
     function parseLocalDateKey(key) {
@@ -1206,12 +1277,18 @@
       const skill = state.skills.find(s => s.id === skillId);
       if (!skill || hoursToAdd <= 0) return;
 
+      // Roll over monthStartHours BEFORE banking if midnight crossed into DD = 01
+      syncMonthlyBaseline(state);
+
       const oldXp = getSkillXp(skill);
       const oldLvl = getLevelFromXp(oldXp);
       skill.hoursLogged = Math.min(skill.targetHours, +(skill.hoursLogged + hoursToAdd).toFixed(4));
       const newXp = getSkillXp(skill);
       const newLvl = getLevelFromXp(newXp);
       const gainedXp = Math.max(1, newXp - oldXp);
+
+      // Monotonic lifetimeHours grows alongside This Month (even on Lv 99 skills or if a skill is later deleted)
+      state.lifetimeHours = +((Number(state.lifetimeHours) || 0) + hoursToAdd).toFixed(4);
 
       if (!state.dailyActivity || typeof state.dailyActivity !== 'object') state.dailyActivity = {};
       const todayKey = getLocalDateKey();

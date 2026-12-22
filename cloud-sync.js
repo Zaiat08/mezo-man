@@ -30,6 +30,31 @@
   let isFetchingLeaderboard = false;
   const LEADERBOARD_TTL_MS = 60000;
   let studentFilterFaculty = 'ALL';
+  let leaderboardMode = 'monthly'; // 'monthly' | 'lifetime'
+
+  function getCurrentMonthKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  }
+
+  function getMonthPeriodMeta(date = new Date()) {
+    const monthKey = getCurrentMonthKey(date);
+    const monthLabel = date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const nextFirst = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    const nextResetLabel = nextFirst.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return { monthKey, monthLabel, nextResetLabel };
+  }
+
+  function getEffectiveMonthlyHours(entry, currentMonthKey) {
+    if (!entry || entry.monthlyKey !== currentMonthKey) return 0;
+    const lifetime = Math.max(0, Number(entry.totalHours) || 0);
+    if (typeof entry.monthStartHours === 'number' && isFinite(entry.monthStartHours)) {
+      const baseline = Math.max(0, Math.min(lifetime, entry.monthStartHours));
+      return +(Math.max(0, lifetime - baseline)).toFixed(2);
+    }
+    return +(Math.min(lifetime, Math.max(0, Number(entry.monthlyHours) || 0))).toFixed(2);
+  }
 
   function getFacultyObj(name) {
     return FACULTIES.find(f => f.name === name) || null;
@@ -63,20 +88,25 @@
   }
 
   function computeLocalStats() {
+    const monthlyKey = getCurrentMonthKey();
     if (typeof state === 'undefined' || !Array.isArray(state.skills)) {
-      return { totalXp: 0, totalLevel: 0, totalHours: 0 };
+      return { totalXp: 0, totalLevel: 0, totalHours: 0, monthStartHours: 0, monthlyHours: 0, monthlyKey };
     }
+    const baseline = (typeof window.syncMonthlyBaseline === 'function')
+      ? window.syncMonthlyBaseline(state)
+      : { lifetimeHours: 0, monthStartHours: 0, monthlyHours: 0, monthlyKey };
     let totalXp = 0;
-    let totalHours = 0;
     for (const sk of state.skills) {
-      totalHours += Number(sk.hoursLogged || 0);
       if (typeof getSkillXp === 'function') totalXp += getSkillXp(sk);
     }
     const totalLevel = typeof getTotalLevel === 'function' ? getTotalLevel() : state.skills.length;
     return {
       totalXp: Math.round(totalXp),
       totalLevel,
-      totalHours: +totalHours.toFixed(2)
+      totalHours: +baseline.lifetimeHours.toFixed(2),
+      monthStartHours: +baseline.monthStartHours.toFixed(2),
+      monthlyHours: +baseline.monthlyHours.toFixed(2),
+      monthlyKey: baseline.monthlyKey
     };
   }
 
@@ -277,6 +307,9 @@
       totalXp: stats.totalXp,
       totalLevel: stats.totalLevel,
       totalHours: stats.totalHours,
+      monthStartHours: stats.monthStartHours,
+      monthlyHours: stats.monthlyHours,
+      monthlyKey: stats.monthlyKey,
       appIcon: state.appIcon || '🛡️',
       updatedAt: Date.now()
     }, { merge: true }).catch((err) => {
@@ -324,8 +357,10 @@
         state = {
           ...defaultState(),
           ...data.state,
+          dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
           settings: { ...defaultState().settings, ...(data.state.settings || {}) }
         };
+        if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
         if (typeof renderAll === 'function') renderAll();
       }
@@ -358,11 +393,13 @@
     }
   }
 
-  // Render Faculty & Student XP Leaderboards
+  // Render Faculty & Student Time Leaderboards (Monthly with DD=01 auto-reset & Lifetime)
   window.renderLeaderboardTab = function (skipFetch = false) {
     if (!skipFetch && db) fetchLeaderboard(false);
     const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
     const facObj = getFacultyObj(myFac);
+    const isMonthly = leaderboardMode === 'monthly';
+    const period = getMonthPeriodMeta();
 
     const emojiEl = document.getElementById('lb-my-faculty-emoji');
     const nameEl = document.getElementById('lb-my-faculty-name');
@@ -370,6 +407,13 @@
     const filterEl = document.getElementById('lb-student-filter');
     const syncCta = document.getElementById('lb-sync-cta');
     const liveBadge = document.getElementById('lb-live-badge');
+    const modeMonthlyBtn = document.getElementById('lb-mode-monthly');
+    const modeLifetimeBtn = document.getElementById('lb-mode-lifetime');
+    const periodInfoEl = document.getElementById('lb-period-info');
+    const facHeadingEl = document.getElementById('lb-faculty-heading');
+    const facSubtitleEl = document.getElementById('lb-faculty-subtitle');
+    const stuHeadingEl = document.getElementById('lb-student-heading');
+    const stuSubtitleEl = document.getElementById('lb-student-subtitle');
 
     if (emojiEl) emojiEl.textContent = facObj ? facObj.emoji : '🎓';
     if (nameEl) nameEl.textContent = facObj ? facObj.name : 'Choose your faculty';
@@ -379,6 +423,31 @@
         buildFacultyOptionsHtml(studentFilterFaculty === 'ALL' ? '' : studentFilterFaculty, false);
     }
     if (syncCta) syncCta.classList.toggle('hidden', !!currentAccount);
+
+    if (modeMonthlyBtn && modeLifetimeBtn) {
+      modeMonthlyBtn.setAttribute('aria-selected', String(isMonthly));
+      modeLifetimeBtn.setAttribute('aria-selected', String(!isMonthly));
+      modeMonthlyBtn.className = `px-4 py-1.5 rounded-lg text-xs sm:text-sm font-black transition ${isMonthly ? 'bg-blue-600 text-white shadow' : 'text-muted hover:opacity-90'}`;
+      modeLifetimeBtn.className = `px-4 py-1.5 rounded-lg text-xs sm:text-sm font-black transition ${!isMonthly ? 'bg-blue-600 text-white shadow' : 'text-muted hover:opacity-90'}`;
+    }
+    if (periodInfoEl) {
+      periodInfoEl.textContent = isMonthly
+        ? `📅 ${period.monthLabel} • Resets ${period.nextResetLabel}`
+        : '♾️ All-Time Standings';
+    }
+    if (facHeadingEl) facHeadingEl.textContent = isMonthly ? '🏆 Faculty Monthly Leaderboard' : '🏆 Faculty Lifetime Leaderboard';
+    if (facSubtitleEl) {
+      facSubtitleEl.textContent = isMonthly
+        ? `Hours & minutes logged in ${period.monthLabel} — resets automatically on ${period.nextResetLabel}!`
+        : 'Ranked by all-time total hours & minutes logged across each faculty.';
+    }
+    if (stuHeadingEl) stuHeadingEl.textContent = isMonthly ? `⚔️ Top Students — ${period.monthLabel}` : '⚔️ Top Students — Lifetime';
+    if (stuSubtitleEl) {
+      stuSubtitleEl.textContent = isMonthly
+        ? 'Monthly student rankings (auto-resets on the 1st of every month).'
+        : 'All-time student rankings by total hours & minutes logged.';
+    }
+
     if (liveBadge) {
       if (db && leaderboardEntries.length > 0) {
         liveBadge.textContent = `● Live (${leaderboardEntries.length} ${leaderboardEntries.length === 1 ? 'student' : 'students'})`;
@@ -392,8 +461,11 @@
       }
     }
 
-    // Merge live cloud entries with local user's current live stats so your own XP is always up-to-date
-    const combined = leaderboardEntries.map(e => ({ ...e }));
+    // Merge live cloud entries with local user's current live stats so your own hours are always up-to-date
+    const combined = leaderboardEntries.map(e => ({
+      ...e,
+      effectiveMonthlyHours: getEffectiveMonthlyHours(e, period.monthKey)
+    }));
     const localStats = computeLocalStats();
     const myUsername = currentAccount ? currentAccount.username : 'you (local)';
     const existingIdx = combined.findIndex(e => e.username === myUsername);
@@ -403,30 +475,41 @@
       totalXp: localStats.totalXp,
       totalLevel: localStats.totalLevel,
       totalHours: localStats.totalHours,
+      monthStartHours: localStats.monthStartHours,
+      monthlyHours: localStats.monthlyHours,
+      monthlyKey: localStats.monthlyKey,
+      effectiveMonthlyHours: localStats.monthlyHours,
       appIcon: (typeof state !== 'undefined' && state.appIcon) ? state.appIcon : '🛡️'
     };
     if (existingIdx >= 0) combined[existingIdx] = localEntry;
     else combined.push(localEntry);
 
-    // 1. Aggregate Faculty Standings strictly by Hours & Minutes logged
+    // 1. Aggregate Faculty Standings strictly by Hours & Minutes logged (Monthly or Lifetime)
     const facTotals = FACULTIES.map(f => {
       const members = combined.filter(e => e.faculty === f.name);
-      const totalHours = members.reduce((s, m) => s + (Number(m.totalHours) || 0), 0);
+      const lifetimeHours = members.reduce((s, m) => s + (Number(m.totalHours) || 0), 0);
+      const monthlyHours = members.reduce((s, m) => s + (Number(m.effectiveMonthlyHours) || 0), 0);
+      const displayHours = isMonthly ? monthlyHours : lifetimeHours;
       return {
         ...f,
-        totalHours,
+        displayHours,
+        monthlyHours,
+        lifetimeHours,
         memberCount: members.length
       };
-    }).sort((a, b) => b.totalHours - a.totalHours || b.memberCount - a.memberCount);
+    }).sort((a, b) => b.displayHours - a.displayHours || b.lifetimeHours - a.lifetimeHours || b.memberCount - a.memberCount);
 
-    const topFacHours = Math.max(0.01, facTotals[0] ? facTotals[0].totalHours : 0.01);
+    const topFacHours = Math.max(0.01, facTotals[0] ? facTotals[0].displayHours : 0.01);
     const facListEl = document.getElementById('faculty-leaderboard-list');
     if (facListEl) {
       facListEl.innerHTML = facTotals.map((f, idx) => {
         const rank = idx + 1;
         const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
-        const pct = f.totalHours > 0 ? Math.max(4, Math.round((f.totalHours / topFacHours) * 100)) : 0;
+        const pct = f.displayHours > 0 ? Math.max(4, Math.round((f.displayHours / topFacHours) * 100)) : 0;
         const isMine = f.name === myFac;
+        const subHours = isMonthly
+          ? `Lifetime: ${formatHoursCompact(f.lifetimeHours)}`
+          : `This month: ${formatHoursCompact(f.monthlyHours)}`;
         return `
           <div class="p-3 rounded-2xl themed-elevated ${isMine ? 'ring-2 ring-blue-500' : ''}">
             <div class="flex items-center justify-between gap-2 mb-1.5">
@@ -441,7 +524,8 @@
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="font-black text-sm text-blue-600">${formatHoursCompact(f.totalHours)}</div>
+                <div class="font-black text-sm text-blue-600">${formatHoursCompact(f.displayHours)}</div>
+                <div class="text-[10px] text-muted">${subHours}</div>
               </div>
             </div>
             <div class="w-full h-2 rounded-full bg-black/10 overflow-hidden">
@@ -452,10 +536,14 @@
       }).join('');
     }
 
-    // 2. Render Top Students Leaderboard strictly by Hours & Minutes logged
+    // 2. Render Top Students Leaderboard strictly by Hours & Minutes logged (Monthly or Lifetime)
     const filteredStudents = combined
       .filter(s => studentFilterFaculty === 'ALL' || s.faculty === studentFilterFaculty)
-      .sort((a, b) => (Number(b.totalHours) || 0) - (Number(a.totalHours) || 0) || (b.totalLevel || 0) - (a.totalLevel || 0));
+      .sort((a, b) => {
+        const aHrs = isMonthly ? (Number(a.effectiveMonthlyHours) || 0) : (Number(a.totalHours) || 0);
+        const bHrs = isMonthly ? (Number(b.effectiveMonthlyHours) || 0) : (Number(b.totalHours) || 0);
+        return bHrs - aHrs || (Number(b.totalHours) || 0) - (Number(a.totalHours) || 0) || (b.totalLevel || 0) - (a.totalLevel || 0);
+      });
 
     const stuListEl = document.getElementById('student-leaderboard-list');
     if (stuListEl) {
@@ -467,6 +555,10 @@
           const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
           const isMe = s.username === myUsername;
           const fObj = getFacultyObj(s.faculty);
+          const primaryHrs = isMonthly ? (Number(s.effectiveMonthlyHours) || 0) : (Number(s.totalHours) || 0);
+          const secondaryText = isMonthly
+            ? `Lifetime: ${formatHoursCompact(s.totalHours || 0)}`
+            : `This month: ${formatHoursCompact(s.effectiveMonthlyHours || 0)}`;
           return `
             <div class="p-3 rounded-xl themed-elevated flex items-center justify-between gap-3 ${isMe ? 'ring-2 ring-blue-500' : ''}">
               <div class="flex items-center gap-2.5 min-w-0">
@@ -480,7 +572,8 @@
                 </div>
               </div>
               <div class="text-right shrink-0">
-                <div class="font-black text-sm text-blue-600">${formatHoursCompact(s.totalHours || 0)}</div>
+                <div class="font-black text-sm text-blue-600">${formatHoursCompact(primaryHrs)}</div>
+                <div class="text-[10px] text-muted">${secondaryText}</div>
               </div>
             </div>
           `;
@@ -538,8 +631,10 @@
           state = {
             ...defaultState(),
             ...data.state,
+            dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
             settings: { ...defaultState().settings, ...(data.state.settings || {}) }
           };
+          if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
           if (chosenFaculty && !state.faculty) state.faculty = chosenFaculty;
           lastCloudTimestamp = data.updatedAt || Date.now();
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
@@ -799,6 +894,16 @@
     if (lbSyncCta) lbSyncCta.addEventListener('click', openAccountModal);
     const lbRefreshBtn = document.getElementById('lb-refresh-btn');
     if (lbRefreshBtn) lbRefreshBtn.addEventListener('click', () => fetchLeaderboard(true));
+    const lbModeMonthly = document.getElementById('lb-mode-monthly');
+    const lbModeLifetime = document.getElementById('lb-mode-lifetime');
+    if (lbModeMonthly) lbModeMonthly.addEventListener('click', () => {
+      leaderboardMode = 'monthly';
+      window.renderLeaderboardTab(true);
+    });
+    if (lbModeLifetime) lbModeLifetime.addEventListener('click', () => {
+      leaderboardMode = 'lifetime';
+      window.renderLeaderboardTab(true);
+    });
 
     // Load Firebase SDK
     const cfg = window.MEZO_FIREBASE_CONFIG;
@@ -832,8 +937,10 @@
               state = {
                 ...defaultState(),
                 ...data.state,
+                dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
                 settings: { ...defaultState().settings, ...(data.state.settings || {}) }
               };
+              if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
               try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
               if (typeof renderAll === 'function') renderAll();
             }
