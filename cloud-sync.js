@@ -25,10 +25,21 @@
   let unsubscribeSnapshot = null;
   let cloudPushTimer = null;
   let lastCloudTimestamp = 0;
+  const LEADERBOARD_CACHE_KEY = 'mezoman_lb_cache_v1';
+  const LEADERBOARD_TTL_MS = 10 * 60 * 1000; // Strict 10-minute cooldown (persisted across reloads)
   let leaderboardEntries = [];
   let lastLeaderboardFetchAt = 0;
   let isFetchingLeaderboard = false;
-  const LEADERBOARD_TTL_MS = 60000;
+  try {
+    const rawCache = localStorage.getItem(LEADERBOARD_CACHE_KEY);
+    if (rawCache) {
+      const parsedCache = JSON.parse(rawCache);
+      if (parsedCache && Array.isArray(parsedCache.entries)) {
+        leaderboardEntries = parsedCache.entries;
+        lastLeaderboardFetchAt = Number(parsedCache.fetchedAt) || 0;
+      }
+    }
+  } catch (e) {}
   let studentFilterFaculty = 'ALL';
   let leaderboardMode = 'monthly'; // 'monthly' | 'lifetime'
 
@@ -301,17 +312,21 @@
   function pushLeaderboardSummary() {
     if (!db || !currentAccount || typeof state === 'undefined') return;
     const stats = computeLocalStats();
-    db.collection('leaderboard').doc(currentAccount.username).set({
-      username: currentAccount.username,
-      faculty: state.faculty || '',
-      totalXp: stats.totalXp,
-      totalLevel: stats.totalLevel,
-      totalHours: stats.totalHours,
-      monthStartHours: stats.monthStartHours,
-      monthlyHours: stats.monthlyHours,
-      monthlyKey: stats.monthlyKey,
-      appIcon: state.appIcon || '🛡️',
-      updatedAt: Date.now()
+    db.collection('leaderboard').doc('all').set({
+      entries: {
+        [currentAccount.username]: {
+          username: currentAccount.username,
+          faculty: state.faculty || '',
+          totalXp: stats.totalXp,
+          totalLevel: stats.totalLevel,
+          totalHours: stats.totalHours,
+          monthStartHours: stats.monthStartHours,
+          monthlyHours: stats.monthlyHours,
+          monthlyKey: stats.monthlyKey,
+          appIcon: state.appIcon || '🛡️',
+          updatedAt: Date.now()
+        }
+      }
     }, { merge: true }).catch((err) => {
       console.warn('Leaderboard push error:', err);
     });
@@ -368,21 +383,28 @@
     }, (err) => console.warn('Snapshot listener error:', err));
   }
 
-  async function fetchLeaderboard(force = false) {
+  async function fetchLeaderboard() {
     if (!db || isFetchingLeaderboard) return;
+    if (typeof state === 'undefined' || state.activeTab !== 'leaderboard') return;
     const now = Date.now();
-    if (!force && lastLeaderboardFetchAt && (now - lastLeaderboardFetchAt) < LEADERBOARD_TTL_MS) return;
+    if (lastLeaderboardFetchAt && (now - lastLeaderboardFetchAt) < LEADERBOARD_TTL_MS) return;
     isFetchingLeaderboard = true;
     const liveBadge = document.getElementById('lb-live-badge');
     if (liveBadge) liveBadge.textContent = '↻ Updating...';
     try {
-      const snap = await db.collection('leaderboard').get();
-      leaderboardEntries = [];
-      snap.forEach((doc) => {
-        const d = doc.data();
-        if (d && d.username) leaderboardEntries.push(d);
-      });
+      // Single-document read: 1 Firestore read for the entire campus leaderboard
+      const snap = await db.collection('leaderboard').doc('all').get();
+      const entriesMap = (snap.exists && snap.data() && snap.data().entries && typeof snap.data().entries === 'object')
+        ? snap.data().entries
+        : {};
+      leaderboardEntries = Object.values(entriesMap).filter(d => d && d.username);
       lastLeaderboardFetchAt = Date.now();
+      try {
+        localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify({
+          entries: leaderboardEntries,
+          fetchedAt: lastLeaderboardFetchAt
+        }));
+      } catch (e) {}
     } catch (err) {
       console.warn('Leaderboard fetch error:', err);
     } finally {
@@ -395,7 +417,7 @@
 
   // Render Faculty & Student Time Leaderboards (Monthly with DD=01 auto-reset & Lifetime)
   window.renderLeaderboardTab = function (skipFetch = false) {
-    if (!skipFetch && db) fetchLeaderboard(false);
+    if (!skipFetch && db && typeof state !== 'undefined' && state.activeTab === 'leaderboard') fetchLeaderboard();
     const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
     const facObj = getFacultyObj(myFac);
     const isMonthly = leaderboardMode === 'monthly';
@@ -799,10 +821,18 @@
           const profRef = db.collection('profiles').doc(uname);
           await profRef.set({ deleteConfirmHash: verifiedDeletePinHash }, { merge: true });
           await profRef.delete();
-          await db.collection('leaderboard').doc(uname).delete().catch(() => {});
+          await db.collection('leaderboard').doc('all').set({
+            entries: { [uname]: firebase.firestore.FieldValue.delete() }
+          }, { merge: true }).catch(() => {});
         }
 
         leaderboardEntries = leaderboardEntries.filter(e => e.username !== uname);
+        try {
+          localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify({
+            entries: leaderboardEntries,
+            fetchedAt: lastLeaderboardFetchAt
+          }));
+        } catch (e) {}
         currentAccount = null;
         try {
           localStorage.removeItem(ACCOUNT_KEY);
@@ -892,8 +922,6 @@
     });
     const lbSyncCta = document.getElementById('lb-sync-cta');
     if (lbSyncCta) lbSyncCta.addEventListener('click', openAccountModal);
-    const lbRefreshBtn = document.getElementById('lb-refresh-btn');
-    if (lbRefreshBtn) lbRefreshBtn.addEventListener('click', () => fetchLeaderboard(true));
     const lbModeMonthly = document.getElementById('lb-mode-monthly');
     const lbModeLifetime = document.getElementById('lb-mode-lifetime');
     if (lbModeMonthly) lbModeMonthly.addEventListener('click', () => {
