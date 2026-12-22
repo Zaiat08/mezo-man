@@ -32,6 +32,11 @@
       --accent-success: #16a34a;
       --accent-danger: #e11d48;
       --xp-gradient: linear-gradient(90deg, #3b82f6, #06b6d4, #22c55e, #fbbf24);
+      --hm-0: #dce8fa;
+      --hm-1: #bbf7d0;
+      --hm-2: #4ade80;
+      --hm-3: #16a34a;
+      --hm-4: #14532d;
     }
 
     body[data-theme="mezo_night"] {
@@ -244,6 +249,43 @@
       box-shadow: 0 0 18px rgba(251, 191, 36, 0.6);
     }
 
+    /* Dark-theme Heat-Map Palette */
+    body[data-theme="mezo_night"],
+    body[data-theme="cyberpunk"],
+    body[data-theme="infernal99"],
+    body[data-theme="royal99"] {
+      --hm-0: rgba(148, 163, 184, 0.16);
+      --hm-1: #064e3b;
+      --hm-2: #047857;
+      --hm-3: #10b981;
+      --hm-4: #34d399;
+    }
+    .heatmap-cell {
+      width: 14px;
+      height: 14px;
+      border-radius: 3.5px;
+      transition: transform 0.12s ease, outline-color 0.12s ease;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .heatmap-cell:hover {
+      transform: scale(1.22);
+    }
+    .heatmap-cell-0 { background-color: var(--hm-0); }
+    .heatmap-cell-1 { background-color: var(--hm-1); }
+    .heatmap-cell-2 { background-color: var(--hm-2); }
+    .heatmap-cell-3 { background-color: var(--hm-3); }
+    .heatmap-cell-4 { background-color: var(--hm-4); }
+    .heatmap-cell-today {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 1px;
+    }
+    .heatmap-cell-selected {
+      transform: scale(1.24);
+      outline: 2px solid var(--text-main);
+      outline-offset: 1px;
+    }
+
     /* Left Slide-Out Drawer */
     .drawer-backdrop {
       transition: opacity 0.25s ease;
@@ -285,9 +327,9 @@
           <span class="text-xs uppercase font-bold text-muted">Total Lv</span>
           <span id="hud-total-level" class="text-base sm:text-lg font-black text-blue-600">0</span>
         </div>
-        <div class="themed-elevated rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+        <div id="hud-streak-pill" title="Daily Study Streak" class="themed-elevated rounded-xl px-3 py-1.5 flex items-center gap-1.5">
           <span class="text-base">🔥</span>
-          <span id="hud-streak" class="text-sm sm:text-base font-black text-orange-500">1d</span>
+          <span id="hud-streak" class="text-sm sm:text-base font-black text-orange-500">0d</span>
         </div>
         <div class="themed-elevated rounded-xl px-3 py-1.5 flex items-center gap-1.5">
           <span class="text-base">⚡</span>
@@ -398,6 +440,47 @@
 
     <!-- TAB 2: ANALYTICS & XP CURVE -->
     <section id="tab-analytics" class="hidden space-y-5">
+      <!-- Study Heat-Map & Daily Streak Card -->
+      <div class="themed-card rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-black">📅 Study Heat-Map &amp; Daily Streak</h2>
+            <p id="heatmap-streak-status" class="text-xs text-muted mt-0.5">Start a focus session today to ignite your daily streak!</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="themed-elevated rounded-xl px-3 py-1.5 text-center">
+              <div class="text-[10px] font-bold uppercase text-muted">🔥 Current</div>
+              <div id="hm-stat-current" class="text-sm font-black text-orange-500">0d</div>
+            </div>
+            <div class="themed-elevated rounded-xl px-3 py-1.5 text-center">
+              <div class="text-[10px] font-bold uppercase text-muted">🏆 Best</div>
+              <div id="hm-stat-best" class="text-sm font-black text-amber-500">0d</div>
+            </div>
+            <div class="themed-elevated rounded-xl px-3 py-1.5 text-center">
+              <div class="text-[10px] font-bold uppercase text-muted">⏱️ Last 7d</div>
+              <div id="hm-stat-week" class="text-sm font-black text-emerald-600">0h 0m</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="heatmap-scroll-wrap" class="overflow-x-auto pb-1">
+          <div id="study-heatmap-grid" class="inline-block min-w-max"></div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs" style="border-color: var(--border-color)">
+          <div id="heatmap-day-readout" class="font-bold text-muted">Tap or hover any square to inspect daily hours</div>
+          <div class="flex items-center gap-1.5 text-[11px] text-muted font-semibold">
+            <span>Less</span>
+            <span class="heatmap-cell heatmap-cell-0 !cursor-default" style="width:11px;height:11px"></span>
+            <span class="heatmap-cell heatmap-cell-1 !cursor-default" style="width:11px;height:11px"></span>
+            <span class="heatmap-cell heatmap-cell-2 !cursor-default" style="width:11px;height:11px"></span>
+            <span class="heatmap-cell heatmap-cell-3 !cursor-default" style="width:11px;height:11px"></span>
+            <span class="heatmap-cell heatmap-cell-4 !cursor-default" style="width:11px;height:11px"></span>
+            <span>More</span>
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div class="lg:col-span-8 themed-card rounded-2xl p-5">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -860,7 +943,8 @@
         theme: 'mezo_day',
         appIcon: '🛡️',
         onboarded: false,
-        streakDays: 1,
+        streakDays: 0,
+        dailyActivity: {},
         combo: 1.0,
         activeTab: 'skills',
         selectedChartSkillId: 'calc',
@@ -895,7 +979,12 @@
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && Array.isArray(parsed.skills) && parsed.skills.length > 0) {
-          state = { ...defaultState(), ...parsed, settings: { ...defaultState().settings, ...(parsed.settings || {}) } };
+          state = {
+            ...defaultState(),
+            ...parsed,
+            dailyActivity: parsed.dailyActivity && typeof parsed.dailyActivity === 'object' ? parsed.dailyActivity : {},
+            settings: { ...defaultState().settings, ...(parsed.settings || {}) }
+          };
           state.timer.running = false;
         }
       }
@@ -903,6 +992,83 @@
 
     function saveState() {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+
+    // Local timezone YYYY-MM-DD helpers (never UTC, so midnight resets match your clock)
+    function getLocalDateKey(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseLocalDateKey(key) {
+      const [y, m, d] = String(key).split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
+    }
+
+    function addDaysToKey(key, deltaDays) {
+      const dt = parseLocalDateKey(key);
+      dt.setDate(dt.getDate() + deltaDays);
+      return getLocalDateKey(dt);
+    }
+
+    function formatLogTimestamp(date = new Date()) {
+      return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+
+    function computeStreakStats() {
+      const activity = (state.dailyActivity && typeof state.dailyActivity === 'object') ? state.dailyActivity : {};
+      const todayKey = getLocalDateKey();
+      const yesterdayKey = addDaysToKey(todayKey, -1);
+      const isActive = (k) => (Number(activity[k]) || 0) > 0;
+
+      let current = 0;
+      let atRiskToday = false;
+      let cursor = null;
+      if (isActive(todayKey)) {
+        cursor = todayKey;
+      } else if (isActive(yesterdayKey)) {
+        cursor = yesterdayKey;
+        atRiskToday = true;
+      }
+      while (cursor && isActive(cursor)) {
+        current++;
+        cursor = addDaysToKey(cursor, -1);
+      }
+
+      const activeKeys = Object.keys(activity).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && isActive(k)).sort();
+      let best = 0;
+      let run = 0;
+      let prev = null;
+      for (const k of activeKeys) {
+        run = (prev && addDaysToKey(prev, 1) === k) ? run + 1 : 1;
+        if (run > best) best = run;
+        prev = k;
+      }
+
+      let weekHours = 0;
+      for (let i = 0; i < 7; i++) {
+        weekHours += Number(activity[addDaysToKey(todayKey, -i)]) || 0;
+      }
+
+      return {
+        current,
+        best,
+        activeDays: activeKeys.length,
+        weekHours,
+        todayHours: Number(activity[todayKey]) || 0,
+        atRiskToday,
+        todayKey
+      };
+    }
+
+    function getHeatmapLevel(hours) {
+      if (!hours || hours <= 0) return 0;
+      if (hours < 0.5) return 1;
+      if (hours < 1.5) return 2;
+      if (hours < 3) return 3;
+      return 4;
     }
 
     const XP_CURVE_POWER = 1.55; // Progressive OSRS-style rate: ~3m for Lv 1->2 on 100h, accelerating XP/hr at higher levels
@@ -1047,6 +1213,11 @@
       const newLvl = getLevelFromXp(newXp);
       const gainedXp = Math.max(1, newXp - oldXp);
 
+      if (!state.dailyActivity || typeof state.dailyActivity !== 'object') state.dailyActivity = {};
+      const todayKey = getLocalDateKey();
+      state.dailyActivity[todayKey] = +((Number(state.dailyActivity[todayKey]) || 0) + hoursToAdd).toFixed(4);
+      state.streakDays = computeStreakStats().current;
+
       state.combo = Math.min(2.0, +(state.combo + 0.1).toFixed(1));
       state.quests[0].done = true;
       if (newLvl > oldLvl) state.quests[1].done = true;
@@ -1058,7 +1229,7 @@
         emoji: skill.emoji,
         minutes: Math.max(1, Math.round(hoursToAdd * 60)),
         xp: gainedXp,
-        ts: 'Just now'
+        ts: formatLogTimestamp()
       });
       if (state.logs.length > 25) state.logs.pop();
 
@@ -1113,8 +1284,17 @@
       document.getElementById('header-app-icon').textContent = state.appIcon;
       const totalLv = getTotalLevel();
       const maxLv = getMaxSkillLevel();
+      const streak = computeStreakStats();
+      state.streakDays = streak.current;
       document.getElementById('hud-total-level').textContent = totalLv;
-      document.getElementById('hud-streak').textContent = `${state.streakDays}d`;
+      const hudStreakEl = document.getElementById('hud-streak');
+      hudStreakEl.textContent = `${streak.current}d`;
+      const hudStreakPill = document.getElementById('hud-streak-pill');
+      if (hudStreakPill) {
+        hudStreakPill.title = streak.atRiskToday
+          ? `Study today to keep your ${streak.current}-day streak alive! (Best: ${streak.best}d)`
+          : `Current streak: ${streak.current}d • Best: ${streak.best}d`;
+      }
       document.getElementById('hud-combo').textContent = `${state.combo.toFixed(1)}x`;
 
       const n99 = get99Count();
@@ -1250,8 +1430,103 @@
       document.getElementById('floating-mezo-text').textContent = `${activeSkill.name}: +${Math.round(state.timer.sessionXp).toLocaleString()} XP`;
     }
 
+    let selectedHeatmapKey = null;
+    function updateHeatmapReadout(dateKey) {
+      selectedHeatmapKey = dateKey;
+      const readout = document.getElementById('heatmap-day-readout');
+      if (!readout) return;
+      const activity = (state.dailyActivity && typeof state.dailyActivity === 'object') ? state.dailyActivity : {};
+      const hrs = Number(activity[dateKey]) || 0;
+      const dt = parseLocalDateKey(dateKey);
+      const isToday = dateKey === getLocalDateKey();
+      const label = dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      const prefix = isToday ? `Today (${label})` : label;
+      readout.innerHTML = hrs > 0
+        ? `${prefix} — <span class="text-emerald-600 font-black">${formatHoursMinutes(hrs)} logged</span>`
+        : `${prefix} — <span class="text-muted font-normal">No sessions logged</span>`;
+      document.querySelectorAll('[data-heatmap-day]').forEach(el => {
+        el.classList.toggle('heatmap-cell-selected', el.dataset.heatmapDay === dateKey);
+      });
+    }
+
+    function renderStudyHeatmap() {
+      const gridEl = document.getElementById('study-heatmap-grid');
+      if (!gridEl) return;
+      const streak = computeStreakStats();
+      const activity = (state.dailyActivity && typeof state.dailyActivity === 'object') ? state.dailyActivity : {};
+
+      document.getElementById('hm-stat-current').textContent = `${streak.current}d`;
+      document.getElementById('hm-stat-best').textContent = `${streak.best}d`;
+      document.getElementById('hm-stat-week').textContent = formatHoursMinutes(streak.weekHours);
+
+      const statusEl = document.getElementById('heatmap-streak-status');
+      if (streak.todayHours > 0) {
+        statusEl.textContent = `🔥 ${streak.current}-day streak active! You've logged ${formatHoursMinutes(streak.todayHours)} today.`;
+      } else if (streak.atRiskToday) {
+        statusEl.textContent = `⚠️ ${streak.current}-day streak at risk — log a session today to keep it alive!`;
+      } else {
+        statusEl.textContent = 'Start a focus session today to ignite your daily streak!';
+      }
+
+      const weeksCount = 16;
+      const today = parseLocalDateKey(streak.todayKey);
+      const endSat = new Date(today.getFullYear(), today.getMonth(), today.getDate() + (6 - today.getDay()));
+      const startSun = new Date(endSat.getFullYear(), endSat.getMonth(), endSat.getDate() - (weeksCount * 7 - 1));
+
+      const monthLabels = [];
+      const weekCols = [];
+      let lastMonth = -1;
+      for (let w = 0; w < weeksCount; w++) {
+        const colStart = new Date(startSun.getFullYear(), startSun.getMonth(), startSun.getDate() + w * 7);
+        const m = colStart.getMonth();
+        if (m !== lastMonth) {
+          monthLabels.push(colStart.toLocaleDateString(undefined, { month: 'short' }));
+          lastMonth = m;
+        } else {
+          monthLabels.push('');
+        }
+        const cells = [];
+        for (let d = 0; d < 7; d++) {
+          const cellDate = new Date(colStart.getFullYear(), colStart.getMonth(), colStart.getDate() + d);
+          const key = getLocalDateKey(cellDate);
+          const isFuture = key > streak.todayKey;
+          if (isFuture) {
+            cells.push('<div style="width:14px;height:14px"></div>');
+          } else {
+            const hrs = Number(activity[key]) || 0;
+            const lv = getHeatmapLevel(hrs);
+            const isToday = key === streak.todayKey;
+            const tip = `${cellDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: ${hrs > 0 ? formatHoursMinutes(hrs) : '0m'}`;
+            cells.push(`<button type="button" data-heatmap-day="${key}" title="${tip}" aria-label="${tip}" class="heatmap-cell heatmap-cell-${lv} ${isToday ? 'heatmap-cell-today' : ''}"></button>`);
+          }
+        }
+        weekCols.push(`<div class="flex flex-col gap-1">${cells.join('')}</div>`);
+      }
+
+      const monthRowHtml = monthLabels.map(lbl => `<div class="text-[10px] font-bold text-muted leading-none" style="width:14px;overflow:visible;white-space:nowrap">${lbl}</div>`).join('');
+      const dayLabelsHtml = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((lbl, idx) =>
+        `<div class="text-[10px] font-bold text-muted leading-[14px] text-right pr-1.5" style="height:14px">${idx === 1 || idx === 3 || idx === 5 ? lbl : ''}</div>`
+      ).join('');
+
+      gridEl.innerHTML = `
+        <div class="flex items-end mb-1.5">
+          <div class="w-8 shrink-0"></div>
+          <div class="flex gap-1">${monthRowHtml}</div>
+        </div>
+        <div class="flex">
+          <div class="w-8 shrink-0 flex flex-col gap-1">${dayLabelsHtml}</div>
+          <div class="flex gap-1">${weekCols.join('')}</div>
+        </div>
+      `;
+
+      const wrap = document.getElementById('heatmap-scroll-wrap');
+      if (wrap) wrap.scrollLeft = wrap.scrollWidth;
+      updateHeatmapReadout(selectedHeatmapKey && selectedHeatmapKey <= streak.todayKey ? selectedHeatmapKey : streak.todayKey);
+    }
+
     let xpChart = null;
     function renderAnalytics() {
+      renderStudyHeatmap();
       const sel = document.getElementById('chart-skill-select');
       sel.innerHTML = state.skills.map(s => `<option value="${s.id}" ${s.id === state.selectedChartSkillId ? 'selected' : ''}>${s.emoji} ${s.name}</option>`).join('');
       const skill = state.skills.find(s => s.id === state.selectedChartSkillId) || state.skills[0];
@@ -1535,8 +1810,16 @@
       const iconBtn = e.target.closest('[data-select-icon]');
       if (iconBtn && !iconBtn.disabled) { state.appIcon = iconBtn.dataset.selectIcon; saveState(); renderAll(); return; }
 
+      const hmCell = e.target.closest('[data-heatmap-day]');
+      if (hmCell) { updateHeatmapReadout(hmCell.dataset.heatmapDay); return; }
+
       const presetBtn = e.target.closest('.preset-hr-btn');
       if (presetBtn) { document.getElementById('input-skill-hours').value = presetBtn.dataset.presetHours; updateNewSkillPreview(); }
+    });
+
+    document.addEventListener('mouseover', (e) => {
+      const hmCell = e.target.closest('[data-heatmap-day]');
+      if (hmCell) updateHeatmapReadout(hmCell.dataset.heatmapDay);
     });
 
     document.getElementById('timer-skill-select').addEventListener('change', (e) => { state.timer.skillId = e.target.value; renderTimerPanel(); });
