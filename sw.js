@@ -1,7 +1,9 @@
-const CACHE_NAME = 'mezoman-iphone-v4';
+const CACHE_NAME = 'mezoman-iphone-v5';
 const ASSETS = [
   './',
   './index.html',
+  './styles.css',
+  './app.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
