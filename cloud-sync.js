@@ -52,11 +52,12 @@
   let leaderboardEntries = [];
   let lastLeaderboardFetchAt = 0;
   let isFetchingLeaderboard = false;
+  let lastLeaderboardError = null;
   try {
     const rawCache = localStorage.getItem(LEADERBOARD_CACHE_KEY);
     if (rawCache) {
       const parsedCache = JSON.parse(rawCache);
-      if (parsedCache && Array.isArray(parsedCache.entries)) {
+      if (parsedCache && Array.isArray(parsedCache.entries) && parsedCache.entries.length > 0) {
         leaderboardEntries = parsedCache.entries;
         lastLeaderboardFetchAt = Number(parsedCache.fetchedAt) || 0;
       }
@@ -363,10 +364,16 @@
           updatedAt: Date.now()
         }
       }
-    }, { merge: true }).catch((err) => {
+    }, { merge: true }).then(() => {
+      if (lastLeaderboardError === 'rules') lastLeaderboardError = null;
+    }).catch((err) => {
       lastPushedLbSig = prevSig;
       try { localStorage.setItem(LB_PUSH_SIG_KEY, prevSig); } catch (e) {}
+      if (err && err.code === 'permission-denied') lastLeaderboardError = 'rules';
       console.warn('Leaderboard push error:', err);
+      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
+        window.renderLeaderboardTab(true);
+      }
     });
   }
 
@@ -481,25 +488,40 @@
     if (!db || isFetchingLeaderboard) return;
     if (typeof state === 'undefined' || state.activeTab !== 'leaderboard') return;
     const now = Date.now();
-    if (lastLeaderboardFetchAt && (now - lastLeaderboardFetchAt) < LEADERBOARD_TTL_MS) return;
+    if (leaderboardEntries.length > 0 && lastLeaderboardFetchAt && (now - lastLeaderboardFetchAt) < LEADERBOARD_TTL_MS) return;
     isFetchingLeaderboard = true;
+    lastLeaderboardError = null;
     const liveBadge = document.getElementById('lb-live-badge');
     if (liveBadge) liveBadge.textContent = '↻ Updating...';
     try {
-      // Single-document read: 1 Firestore read for the entire campus leaderboard
-      const snap = await db.collection('leaderboard').doc('all').get();
+      // Single-document read: prefer live server on iOS Safari (avoids stale/empty IndexedDB cache), fallback to cache if offline
+      const docRef = db.collection('leaderboard').doc('all');
+      let snap;
+      try {
+        snap = await docRef.get({ source: 'server' });
+      } catch (serverErr) {
+        if (serverErr && serverErr.code === 'permission-denied') throw serverErr;
+        snap = await docRef.get();
+      }
       const entriesMap = (snap.exists && snap.data() && snap.data().entries && typeof snap.data().entries === 'object')
         ? snap.data().entries
         : {};
       leaderboardEntries = Object.values(entriesMap).filter(d => d && d.username);
-      lastLeaderboardFetchAt = Date.now();
-      try {
-        localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify({
-          entries: leaderboardEntries,
-          fetchedAt: lastLeaderboardFetchAt
-        }));
-      } catch (e) {}
+      // Only lock the 10-min cache when we actually got entries back
+      if (leaderboardEntries.length > 0) {
+        lastLeaderboardFetchAt = Date.now();
+        try {
+          localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify({
+            entries: leaderboardEntries,
+            fetchedAt: lastLeaderboardFetchAt
+          }));
+        } catch (e) {}
+      } else {
+        lastLeaderboardFetchAt = 0;
+      }
     } catch (err) {
+      lastLeaderboardFetchAt = 0;
+      lastLeaderboardError = (err && err.code === 'permission-denied') ? 'rules' : 'network';
       console.warn('Leaderboard fetch error:', err);
     } finally {
       isFetchingLeaderboard = false;
@@ -574,9 +596,15 @@
     }
 
     if (liveBadge) {
-      if (db && leaderboardEntries.length > 0) {
+      if (lastLeaderboardError === 'rules') {
+        liveBadge.textContent = '⚠ Firestore Rules Blocked';
+        liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-500';
+      } else if (db && leaderboardEntries.length > 0) {
         liveBadge.textContent = `● Live (${leaderboardEntries.length} ${leaderboardEntries.length === 1 ? 'student' : 'students'})`;
         liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500';
+      } else if (lastLeaderboardError === 'network') {
+        liveBadge.textContent = '⚠ Offline / Retry';
+        liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-600';
       } else if (db) {
         liveBadge.textContent = '● Connected';
         liveBadge.className = 'text-[11px] font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500';
