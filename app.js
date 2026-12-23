@@ -1275,9 +1275,82 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+// =========================================================
+// 9. IPHONE ADD TO HOME SCREEN PROMPT
+// =========================================================
+const IOS_A2HS_DISMISSED_KEY = 'mezoman_ios_a2hs_dismissed';
+
+function isIosDevice() {
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isStandaloneMode() {
+  return window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+}
+
+function isNonSafariIosBrowser() {
+  return /CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram/i.test(navigator.userAgent || '');
+}
+
+function closeIosInstallModal(permanent = false) {
+  const modal = document.getElementById('ios-install-modal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+  if (permanent) {
+    try { localStorage.setItem(IOS_A2HS_DISMISSED_KEY, '1'); } catch (e) {}
+  }
+}
+
+function maybeShowIosInstallPrompt() {
+  if (!isIosDevice() || isStandaloneMode()) return;
+  try {
+    if (localStorage.getItem(IOS_A2HS_DISMISSED_KEY) === '1') return;
+  } catch (e) {}
+
+  const modal = document.getElementById('ios-install-modal');
+  if (!modal) return;
+
+  const safariNote = document.getElementById('ios-install-safari-note');
+  if (safariNote) safariNote.classList.toggle('hidden', !isNonSafariIosBrowser());
+
+  let attempts = 0;
+  const maxAttempts = 600; // Stop waiting after ~5 minutes
+  const tryOpen = () => {
+    const blockingIds = ['onboarding-modal', 'account-modal', 'levelup-modal', 'new-skill-modal'];
+    const anyOpen = blockingIds.some(id => {
+      const el = document.getElementById(id);
+      return el && !el.classList.contains('hidden');
+    });
+    if (anyOpen) {
+      if (++attempts < maxAttempts) setTimeout(tryOpen, 500);
+      return;
+    }
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    if (window.lucide) lucide.createIcons();
+  };
+
+  setTimeout(tryOpen, 650);
+}
+
+const iosInstallModalEl = document.getElementById('ios-install-modal');
+if (iosInstallModalEl) {
+  document.getElementById('ios-install-close')?.addEventListener('click', () => closeIosInstallModal(false));
+  document.getElementById('ios-install-later')?.addEventListener('click', () => closeIosInstallModal(false));
+  document.getElementById('ios-install-dismiss')?.addEventListener('click', () => closeIosInstallModal(true));
+  iosInstallModalEl.addEventListener('click', (e) => {
+    if (e.target.id === 'ios-install-modal') closeIosInstallModal(false);
+  });
+}
+
 // Boot
 renderAll();
 startTimerLoop();
 if (!state.onboarded) {
   showOnboarding(0);
 }
+maybeShowIosInstallPrompt();
