@@ -166,7 +166,7 @@ function defaultState() {
     monthlyKey: '',
     combo: 1.0,
     activeTab: 'skills',
-    selectedChartSkillId: 'calc',
+    selectedChartSkillId: '',
     settings: {
       sfx: true,
       volume: 75,
@@ -177,12 +177,8 @@ function defaultState() {
       animations: true,
       pctMode: false
     },
-    timer: { running: false, skillId: 'calc', elapsedSeconds: 0, sessionXp: 0 },
-    skills: [
-      { id: 'calc', name: 'Calculus', emoji: '📐', targetHours: 100, hoursLogged: 0 },
-      { id: 'py', name: 'Python & Algorithms', emoji: '💻', targetHours: 150, hoursLogged: 0 },
-      { id: 'gym', name: 'Strength Training', emoji: '🏋️', targetHours: 200, hoursLogged: 0 }
-    ],
+    timer: { running: false, skillId: '', elapsedSeconds: 0, sessionXp: 0 },
+    skills: [],
     logs: [],
     quests: [
       { id: 'q1', label: 'Complete 1 Focus Session', done: false },
@@ -284,7 +280,7 @@ try {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved) {
     const parsed = JSON.parse(saved);
-    if (parsed && Array.isArray(parsed.skills) && parsed.skills.length > 0) {
+    if (parsed && Array.isArray(parsed.skills)) {
       state = {
         ...defaultState(),
         ...parsed,
@@ -553,13 +549,15 @@ function bankHoursToSkill(skillId, hoursToAdd, anchorEl = null) {
 }
 
 function deleteSkill(skillId) {
-  if (state.skills.length <= 1) return;
   state.skills = state.skills.filter(s => s.id !== skillId);
+  const nextId = state.skills[0] ? state.skills[0].id : '';
   if (state.timer.skillId === skillId) {
     state.timer.running = false;
-    state.timer.skillId = state.skills[0].id;
+    state.timer.elapsedSeconds = 0;
+    state.timer.sessionXp = 0;
+    state.timer.skillId = nextId;
   }
-  if (state.selectedChartSkillId === skillId) state.selectedChartSkillId = state.skills[0].id;
+  if (state.selectedChartSkillId === skillId) state.selectedChartSkillId = nextId;
   saveState();
   renderAll();
 }
@@ -655,6 +653,19 @@ function renderQuests() {
 
 function renderSkillsGrid() {
   const grid = document.getElementById('skills-grid');
+  if (!state.skills.length) {
+    grid.innerHTML = `
+      <div class="md:col-span-2 xl:col-span-3 themed-card rounded-2xl p-8 text-center space-y-3">
+        <div class="text-4xl">⚔️</div>
+        <h3 class="text-lg font-black">No Skills Yet</h3>
+        <p class="text-xs sm:text-sm text-muted max-w-md mx-auto">Create your first skill (like Calculus, Programming, or Anatomy) and set your mastery hours to start leveling up to 99!</p>
+        <button type="button" data-open-new-skill="1" class="btn-3d inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-sm">
+          <span>+ Create Your First Skill</span>
+        </button>
+      </div>
+    `;
+    return;
+  }
   grid.innerHTML = state.skills.map(sk => {
     const xp = getSkillXp(sk);
     const prog = getLevelProgress(xp);
@@ -677,7 +688,7 @@ function renderSkillsGrid() {
               <div class="text-[9px] font-bold uppercase leading-none opacity-80">LVL</div>
               <div class="text-lg font-black leading-tight">${prog.level}</div>
             </div>
-            ${state.skills.length > 1 ? `<button data-delete-skill="${sk.id}" title="Delete Skill" class="p-1.5 rounded-lg themed-elevated text-muted hover:text-rose-500 text-xs">✕</button>` : ''}
+            <button data-delete-skill="${sk.id}" title="Delete Skill" class="p-1.5 rounded-lg themed-elevated text-muted hover:text-rose-500 text-xs">✕</button>
           </div>
         </div>
 
@@ -708,7 +719,8 @@ function renderSkillsGrid() {
 
 function renderTimerPanel() {
   const sel = document.getElementById('timer-skill-select');
-  sel.innerHTML = state.skills.map(s => `<option value="${s.id}" ${s.id === state.timer.skillId ? 'selected' : ''}>${s.emoji} ${s.name}</option>`).join('');
+  const statusPill = document.getElementById('timer-status-pill');
+  const floater = document.getElementById('floating-mezo');
 
   const secs = Math.floor(state.timer.elapsedSeconds);
   const h = String(Math.floor(secs / 3600)).padStart(2, '0');
@@ -717,11 +729,26 @@ function renderTimerPanel() {
   document.getElementById('timer-display').textContent = `${h}:${m}:${s}`;
   document.getElementById('timer-session-xp').textContent = `+${Math.round(state.timer.sessionXp).toLocaleString()} XP`;
 
+  if (!state.skills.length) {
+    state.timer.running = false;
+    sel.innerHTML = '<option value="">No skills yet</option>';
+    document.getElementById('timer-xp-rate').textContent = '(Create a skill to start grinding)';
+    statusPill.textContent = 'Add a Skill';
+    statusPill.className = 'text-xs font-black px-2.5 py-1 rounded-full themed-elevated text-muted';
+    document.getElementById('timer-start-btn').classList.remove('hidden');
+    document.getElementById('timer-stop-btn').classList.add('hidden');
+    document.getElementById('timer-stop-btn').classList.remove('flex');
+    floater.classList.add('hidden');
+    floater.classList.remove('flex');
+    return;
+  }
+
+  sel.innerHTML = state.skills.map(sk => `<option value="${sk.id}" ${sk.id === state.timer.skillId ? 'selected' : ''}>${sk.emoji} ${sk.name}</option>`).join('');
   const activeSkill = state.skills.find(sk => sk.id === state.timer.skillId) || state.skills[0];
+  state.timer.skillId = activeSkill.id;
   const rateInfo = getSkillXpRateInfo(activeSkill);
   document.getElementById('timer-xp-rate').textContent = `(${rateInfo.xpPerHr.toLocaleString()} XP/hr • Lv Boost ${rateInfo.mult.toFixed(1)}x)`;
 
-  const statusPill = document.getElementById('timer-status-pill');
   statusPill.textContent = state.timer.running ? `⚡ Grinding ${activeSkill.name}` : 'Ready to Start';
   statusPill.className = `text-xs font-black px-2.5 py-1 rounded-full ${
     state.timer.running ? 'bg-emerald-500/20 text-emerald-600' : 'themed-elevated text-muted'
@@ -731,7 +758,6 @@ function renderTimerPanel() {
   document.getElementById('timer-stop-btn').classList.toggle('hidden', !state.timer.running);
   document.getElementById('timer-stop-btn').classList.toggle('flex', state.timer.running);
 
-  const floater = document.getElementById('floating-mezo');
   floater.classList.toggle('hidden', !state.timer.running);
   floater.classList.toggle('flex', state.timer.running);
   document.getElementById('floating-mezo-text').textContent = `${activeSkill.name}: +${Math.round(state.timer.sessionXp).toLocaleString()} XP`;
@@ -900,20 +926,24 @@ function renderAnalytics() {
   renderStudyHeatmap();
   renderMonthlyHistory();
   const sel = document.getElementById('chart-skill-select');
-  sel.innerHTML = state.skills.map(s => `<option value="${s.id}" ${s.id === state.selectedChartSkillId ? 'selected' : ''}>${s.emoji} ${s.name}</option>`).join('');
-  const skill = state.skills.find(s => s.id === state.selectedChartSkillId) || state.skills[0];
-  const curLvl = getLevelFromXp(getSkillXp(skill));
+  const skill = state.skills.length ? (state.skills.find(s => s.id === state.selectedChartSkillId) || state.skills[0]) : null;
+  sel.innerHTML = skill
+    ? state.skills.map(s => `<option value="${s.id}" ${s.id === skill.id ? 'selected' : ''}>${s.emoji} ${s.name}</option>`).join('')
+    : '<option value="">No skills yet</option>';
+  const curLvl = skill ? getLevelFromXp(getSkillXp(skill)) : 0;
 
-  document.getElementById('milestone-table').innerHTML = [5, 15, 35, 60, 75, 92, 99].map(lv => {
-    const hrs = getHoursForLevel(lv, skill.targetHours);
-    const done = curLvl >= lv;
-    return `
-      <div class="flex items-center justify-between p-2.5 rounded-xl themed-elevated ${done ? 'border border-emerald-500/50' : ''}">
-        <span class="font-bold">${done ? '✅' : '🔒'} Level ${lv} ${lv === 92 ? '(50% XP)' : lv === 99 ? '(MASTER)' : ''}</span>
-        <span class="font-mono font-black text-blue-600">${formatHoursMinutes(hrs)}</span>
-      </div>
-    `;
-  }).join('');
+  document.getElementById('milestone-table').innerHTML = skill
+    ? [5, 15, 35, 60, 75, 92, 99].map(lv => {
+        const hrs = getHoursForLevel(lv, skill.targetHours);
+        const done = curLvl >= lv;
+        return `
+          <div class="flex items-center justify-between p-2.5 rounded-xl themed-elevated ${done ? 'border border-emerald-500/50' : ''}">
+            <span class="font-bold">${done ? '✅' : '🔒'} Level ${lv} ${lv === 92 ? '(50% XP)' : lv === 99 ? '(MASTER)' : ''}</span>
+            <span class="font-mono font-black text-blue-600">${formatHoursMinutes(hrs)}</span>
+          </div>
+        `;
+      }).join('')
+    : '<div class="text-xs text-muted p-3 rounded-xl themed-elevated">Create a skill to view its Level 1 → 99 milestone hours.</div>';
 
   document.getElementById('activity-log').innerHTML = state.logs.length
     ? state.logs.map(l => `
@@ -944,7 +974,7 @@ function renderAnalytics() {
     data: {
       labels,
       datasets: [{
-        label: `${skill.name} XP`,
+        label: skill ? `${skill.name} XP` : 'XP Curve',
         data: dataPts,
         borderColor: '#2563eb',
         backgroundColor: 'rgba(37, 99, 235, 0.12)',
@@ -1003,19 +1033,21 @@ function renderArmory() {
     `;
   }).join('');
 
-  document.getElementById('capes-grid').innerHTML = state.skills.map(sk => {
-    const lvl = getLevelFromXp(getSkillXp(sk));
-    const is99 = lvl >= 99;
-    return `
-      <div class="themed-elevated rounded-2xl p-4 flex items-center gap-3 ${is99 ? 'border-2 border-amber-400 bg-amber-400/10' : 'opacity-65'}">
-        <div class="text-3xl">${is99 ? '🧥' : '🔒'}</div>
-        <div>
-          <div class="font-black text-sm">${sk.name} Mastery Cape</div>
-          <div class="text-xs text-muted">${is99 ? `Unlocked! ${sk.emoji} Trim` : `Level ${lvl} / 99`}</div>
-        </div>
-      </div>
-    `;
-  }).join('');
+  document.getElementById('capes-grid').innerHTML = state.skills.length
+    ? state.skills.map(sk => {
+        const lvl = getLevelFromXp(getSkillXp(sk));
+        const is99 = lvl >= 99;
+        return `
+          <div class="themed-elevated rounded-2xl p-4 flex items-center gap-3 ${is99 ? 'border-2 border-amber-400 bg-amber-400/10' : 'opacity-65'}">
+            <div class="text-3xl">${is99 ? '🧥' : '🔒'}</div>
+            <div>
+              <div class="font-black text-sm">${sk.name} Mastery Cape</div>
+              <div class="text-xs text-muted">${is99 ? `Unlocked! ${sk.emoji} Trim` : `Level ${lvl} / 99`}</div>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : '<div class="sm:col-span-2 lg:col-span-3 themed-elevated rounded-2xl p-4 text-xs text-muted">Create a skill and reach Level 99 to unlock its trimmed Mastery Cape!</div>';
 }
 
 function syncSettingsUI() {
@@ -1055,8 +1087,9 @@ function syncWallClockTimer() {
   if (!lastTimerTickAt) { lastTimerTickAt = now; return; }
   const deltaRealSec = Math.max(0, (now - lastTimerTickAt) / 1000);
   lastTimerTickAt = now;
-  state.timer.elapsedSeconds += deltaRealSec;
   const skill = state.skills.find(s => s.id === state.timer.skillId) || state.skills[0];
+  if (!skill) { state.timer.running = false; lastTimerTickAt = null; return; }
+  state.timer.elapsedSeconds += deltaRealSec;
   const curXp = getSkillXp(skill);
   const projectedXp = getSkillXp({ targetHours: skill.targetHours, hoursLogged: skill.hoursLogged + (state.timer.elapsedSeconds / 3600) });
   state.timer.sessionXp = Math.max(0, projectedXp - curXp);
@@ -1185,6 +1218,9 @@ document.addEventListener('click', (e) => {
   const hmCell = e.target.closest('[data-heatmap-day]');
   if (hmCell) { updateHeatmapReadout(hmCell.dataset.heatmapDay); return; }
 
+  const openNewSkill = e.target.closest('[data-open-new-skill]');
+  if (openNewSkill) { document.getElementById('new-skill-btn').click(); return; }
+
   const presetBtn = e.target.closest('.preset-hr-btn');
   if (presetBtn) { document.getElementById('input-skill-hours').value = presetBtn.dataset.presetHours; updateNewSkillPreview(); }
 });
@@ -1197,6 +1233,7 @@ document.addEventListener('mouseover', (e) => {
 document.getElementById('timer-skill-select').addEventListener('change', (e) => { state.timer.skillId = e.target.value; renderTimerPanel(); });
 document.getElementById('chart-skill-select').addEventListener('change', (e) => { state.selectedChartSkillId = e.target.value; renderAnalytics(); });
 document.getElementById('timer-start-btn').addEventListener('click', () => {
+  if (!state.skills.length) { document.getElementById('new-skill-btn').click(); return; }
   state.timer.running = true;
   sfxXpGain();
   setMascotQuote('grinding', true);

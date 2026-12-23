@@ -840,7 +840,7 @@
           btn.textContent = 'Link & Sync Account';
           return;
         }
-        if (data.state && Array.isArray(data.state.skills) && data.state.skills.length > 0 && typeof defaultState === 'function') {
+        if (data.state && Array.isArray(data.state.skills) && typeof defaultState === 'function') {
           const localHistory = (state && state.monthlyHistory && typeof state.monthlyHistory === 'object') ? state.monthlyHistory : {};
           state = {
             ...defaultState(),
