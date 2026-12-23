@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mezoman-iphone-v5';
+const CACHE_NAME = 'mezoman-iphone-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,14 @@ const ASSETS = [
   './mezo-hero.jpg',
   './mezo-cheer.jpg'
 ];
+
+const CDN_HOSTS = new Set([
+  'cdn.tailwindcss.com',
+  'cdn.jsdelivr.net',
+  'unpkg.com',
+  'fonts.googleapis.com',
+  'fonts.gstatic.com'
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,7 +41,24 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
+
+  // Cache-first for allowlisted static UI CDNs (Tailwind, Chart.js, Lucide, Confetti, Google Fonts)
+  if (url.origin !== self.location.origin) {
+    if (!CDN_HOSTS.has(url.hostname)) return;
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((res) => {
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
 
   const isNetworkFirst =
     event.request.mode === 'navigate' ||
