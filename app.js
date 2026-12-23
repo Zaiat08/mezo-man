@@ -289,6 +289,17 @@ try {
         settings: { ...defaultState().settings, ...(parsed.settings || {}) }
       };
       state.timer.running = false;
+      // Strip legacy untouched 3 starter skills (calc, py, gym at 0 hrs) so returning visitors also start clean
+      const legacyIds = new Set(['calc', 'py', 'gym']);
+      if (
+        state.skills.length === 3 &&
+        state.skills.every(sk => legacyIds.has(sk.id) && (Number(sk.hoursLogged) || 0) === 0) &&
+        (!Array.isArray(state.logs) || state.logs.length === 0)
+      ) {
+        state.skills = [];
+        state.timer.skillId = '';
+        state.selectedChartSkillId = '';
+      }
     }
   }
 } catch (e) {}

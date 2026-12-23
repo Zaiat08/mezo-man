@@ -855,13 +855,20 @@
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
         }
       } else {
+        const wasOnboarded = !!(typeof state !== 'undefined' && state.onboarded);
+        if (typeof defaultState === 'function') {
+          state = defaultState();
+          state.onboarded = wasOnboarded;
+        }
         if (chosenFaculty) state.faculty = chosenFaculty;
         const now = Date.now();
         lastCloudTimestamp = now;
+        lastPushedStateJson = JSON.stringify(state);
+        try { localStorage.setItem(STORAGE_KEY, lastPushedStateJson); } catch (e) {}
         await ref.set({
           username,
           pinHash,
-          state: JSON.parse(JSON.stringify(state)),
+          state: JSON.parse(lastPushedStateJson),
           updatedAt: now,
           clientId: CLIENT_ID
         });
@@ -925,15 +932,21 @@
       if (unsubscribeSnapshot) unsubscribeSnapshot();
       unsubscribeSnapshot = null;
       currentAccount = null;
+      const wasOnboarded = !!(typeof state !== 'undefined' && state.onboarded);
+      if (typeof defaultState === 'function') {
+        state = defaultState();
+        state.onboarded = wasOnboarded;
+      }
       try {
         localStorage.removeItem(ACCOUNT_KEY);
         localStorage.removeItem(ACCOUNT_KEY + '_skipped');
         localStorage.removeItem(LB_PUSH_SIG_KEY);
         localStorage.removeItem(MONTHLY_HISTORY_SYNC_KEY);
+        if (typeof STORAGE_KEY !== 'undefined') localStorage.removeItem(STORAGE_KEY);
       } catch (e) {}
       resetDeleteAccountUi();
       updateAccountHud();
-      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') window.renderLeaderboardTab();
+      if (typeof renderAll === 'function') renderAll();
     });
 
     // Flush any pending debounced profile write immediately if user leaves/backgrounds the app
