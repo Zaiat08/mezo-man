@@ -531,17 +531,63 @@
     }
   }
 
+  function updateLeaderboardCountdown() {
+    const cdEl = document.getElementById('lb-next-update-countdown');
+    const timeEl = document.getElementById('lb-next-update-time');
+    if (!cdEl || !timeEl) return;
+    if (!db) {
+      cdEl.textContent = 'Offline';
+      timeEl.textContent = 'Local preview';
+      return;
+    }
+    if (isFetchingLeaderboard) {
+      cdEl.textContent = 'Updating...';
+      timeEl.textContent = 'Fetching live ranks';
+      return;
+    }
+    if (!lastLeaderboardFetchAt) {
+      cdEl.textContent = 'Ready';
+      timeEl.textContent = 'Updates now';
+      return;
+    }
+    const nextAt = lastLeaderboardFetchAt + LEADERBOARD_TTL_MS;
+    const remainingMs = nextAt - Date.now();
+    if (remainingMs <= 0) {
+      cdEl.textContent = '00:00';
+      timeEl.textContent = 'Updating now...';
+      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
+        fetchLeaderboard();
+      }
+      return;
+    }
+    const totalSec = Math.ceil(remainingMs / 1000);
+    const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const secs = String(totalSec % 60).padStart(2, '0');
+    const nextClock = new Date(nextAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    cdEl.textContent = `${mins}:${secs}`;
+    timeEl.textContent = `at ${nextClock}`;
+  }
+
+  let leaderboardCountdownTimer = null;
+  function ensureLeaderboardCountdownLoop() {
+    if (leaderboardCountdownTimer) return;
+    leaderboardCountdownTimer = setInterval(() => {
+      if (typeof state !== 'undefined' && state.activeTab === 'leaderboard') {
+        updateLeaderboardCountdown();
+      }
+    }, 1000);
+  }
+
   // Render Faculty & Student Time Leaderboards (Monthly with DD=01 auto-reset & Lifetime)
   window.renderLeaderboardTab = function (skipFetch = false) {
+    ensureLeaderboardCountdownLoop();
     if (!skipFetch && db && typeof state !== 'undefined' && state.activeTab === 'leaderboard') fetchLeaderboard();
+    updateLeaderboardCountdown();
     const myFac = (typeof state !== 'undefined' && state.faculty) ? state.faculty : '';
     const facObj = getFacultyObj(myFac);
     const isMonthly = leaderboardMode === 'monthly';
     const period = getMonthPeriodMeta();
 
-    const emojiEl = document.getElementById('lb-my-faculty-emoji');
-    const nameEl = document.getElementById('lb-my-faculty-name');
-    const pickerEl = document.getElementById('lb-faculty-picker');
     const filterEl = document.getElementById('lb-student-filter');
     const syncCta = document.getElementById('lb-sync-cta');
     const liveBadge = document.getElementById('lb-live-badge');
@@ -552,10 +598,6 @@
     const facSubtitleEl = document.getElementById('lb-faculty-subtitle');
     const stuHeadingEl = document.getElementById('lb-student-heading');
     const stuSubtitleEl = document.getElementById('lb-student-subtitle');
-
-    if (emojiEl) emojiEl.textContent = facObj ? facObj.emoji : '🎓';
-    if (nameEl) nameEl.textContent = facObj ? facObj.name : 'Choose your faculty';
-    if (pickerEl) pickerEl.innerHTML = buildFacultyOptionsHtml(myFac, true);
     if (filterEl) {
       filterEl.innerHTML = `<option value="ALL" ${studentFilterFaculty === 'ALL' ? 'selected' : ''}>All Faculties</option>` +
         buildFacultyOptionsHtml(studentFilterFaculty === 'ALL' ? '' : studentFilterFaculty, false);
@@ -1086,8 +1128,6 @@
     }
 
     // Leaderboard tab listeners
-    const lbPicker = document.getElementById('lb-faculty-picker');
-    if (lbPicker) lbPicker.addEventListener('change', (e) => setFaculty(e.target.value));
     const lbFilter = document.getElementById('lb-student-filter');
     if (lbFilter) lbFilter.addEventListener('change', (e) => {
       studentFilterFaculty = e.target.value;

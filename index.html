@@ -282,17 +282,23 @@
 
     <!-- TAB 4: FACULTIES & XP LEADERBOARDS -->
     <section id="tab-leaderboard" class="hidden space-y-5">
-      <!-- Your Faculty Banner -->
-      <div class="themed-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-          <div id="lb-my-faculty-emoji" class="w-12 h-12 rounded-2xl themed-elevated flex items-center justify-center text-2xl shrink-0">🎓</div>
-          <div>
-            <div class="text-xs font-bold uppercase text-muted">Your Faculty</div>
-            <div id="lb-my-faculty-name" class="text-base sm:text-lg font-black">Choose your faculty</div>
+      <!-- Leaderboard 10-Minute Update Disclaimer & Live Countdown -->
+      <div class="rounded-2xl p-4 sm:p-5 border-2 border-rose-500 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
+          <span class="text-xl leading-none mt-0.5 shrink-0">⏱️</span>
+          <div class="min-w-0">
+            <div class="text-xs font-black uppercase tracking-wider text-rose-500">Leaderboard Update Notice</div>
+            <p class="text-xs sm:text-sm font-semibold mt-0.5 leading-snug">
+              Leaderboards update every <strong>10 minutes</strong>. Your own logged study time updates immediately for you.
+            </p>
           </div>
         </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <select id="lb-faculty-picker" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        <div class="flex items-center gap-2.5 flex-wrap shrink-0">
+          <div id="lb-next-update-pill" class="rounded-xl px-3 py-1.5 border border-rose-500/40 bg-rose-500/10 text-right">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-rose-500">Next Update</div>
+            <div id="lb-next-update-countdown" class="text-sm font-black font-mono text-rose-500 leading-tight">--:--</div>
+            <div id="lb-next-update-time" class="text-[10px] font-bold text-muted leading-tight">Syncing...</div>
+          </div>
           <button id="lb-sync-cta" class="hidden btn-3d px-3.5 py-2 rounded-xl bg-blue-600 text-white font-black text-xs">☁️ Sign In to Compete</button>
         </div>
       </div>
