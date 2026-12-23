@@ -31,6 +31,22 @@
   const LB_PUSH_SIG_KEY = 'mezoman_lb_sig_v1';
   let lastPushedLbSig = '';
   try { lastPushedLbSig = localStorage.getItem(LB_PUSH_SIG_KEY) || ''; } catch (e) {}
+  const MONTHLY_HISTORY_SYNC_KEY = 'mezoman_mh_sync_v1';
+  const MONTHLY_HISTORY_TTL_MS = 7 * 24 * 60 * 60 * 1000; // Sync monthlyHistory to cloud at most once per week per user
+  let monthlyHistorySyncMeta = { username: '', pushedAt: 0, sig: '' };
+  try {
+    const rawMhMeta = localStorage.getItem(MONTHLY_HISTORY_SYNC_KEY);
+    if (rawMhMeta) {
+      const parsedMhMeta = JSON.parse(rawMhMeta);
+      if (parsedMhMeta && typeof parsedMhMeta === 'object') {
+        monthlyHistorySyncMeta = {
+          username: String(parsedMhMeta.username || ''),
+          pushedAt: Number(parsedMhMeta.pushedAt) || 0,
+          sig: String(parsedMhMeta.sig || '')
+        };
+      }
+    }
+  } catch (e) {}
   const LEADERBOARD_CACHE_KEY = 'mezoman_lb_cache_v1';
   const LEADERBOARD_TTL_MS = 10 * 60 * 1000; // Strict 10-minute cooldown (persisted across reloads)
   let leaderboardEntries = [];
@@ -354,6 +370,21 @@
     });
   }
 
+  function mergeMonthlyHistoryMaps(localMap, cloudMap) {
+    const merged = {};
+    const addFrom = (src) => {
+      if (!src || typeof src !== 'object') return;
+      for (const [k, v] of Object.entries(src)) {
+        if (!/^\d{4}-\d{2}$/.test(k)) continue;
+        const hrs = Math.max(0, Number(v) || 0);
+        merged[k] = +Math.max(merged[k] || 0, hrs).toFixed(4);
+      }
+    };
+    addFrom(cloudMap);
+    addFrom(localMap);
+    return merged;
+  }
+
   function pushStateToCloudNow(force = false) {
     clearTimeout(cloudPushTimer);
     cloudPushTimer = null;
@@ -365,6 +396,17 @@
       return;
     }
     const now = Date.now();
+    const payloadState = JSON.parse(serialized);
+    const mhObj = (payloadState.monthlyHistory && typeof payloadState.monthlyHistory === 'object') ? payloadState.monthlyHistory : {};
+    const mhSig = JSON.stringify(mhObj);
+    const sameUserMeta = monthlyHistorySyncMeta.username === currentAccount.username;
+    const weekElapsed = !sameUserMeta || (now - monthlyHistorySyncMeta.pushedAt) >= MONTHLY_HISTORY_TTL_MS;
+    const mhChanged = !sameUserMeta || mhSig !== monthlyHistorySyncMeta.sig;
+    const shouldIncludeMonthlyHistory = force || (weekElapsed && mhChanged);
+    if (!shouldIncludeMonthlyHistory) {
+      // Omit monthlyHistory so Firestore { merge: true } keeps the last weekly copy untouched
+      delete payloadState.monthlyHistory;
+    }
     lastCloudTimestamp = now;
     const prevJson = lastPushedStateJson;
     lastPushedStateJson = serialized;
@@ -372,10 +414,14 @@
     db.collection('profiles').doc(currentAccount.username).set({
       username: currentAccount.username,
       pinHash: currentAccount.pinHash,
-      state: JSON.parse(serialized),
+      state: payloadState,
       updatedAt: now,
       clientId: CLIENT_ID
     }, { merge: true }).then(() => {
+      if (shouldIncludeMonthlyHistory) {
+        monthlyHistorySyncMeta = { username: currentAccount.username, pushedAt: now, sig: mhSig };
+        try { localStorage.setItem(MONTHLY_HISTORY_SYNC_KEY, JSON.stringify(monthlyHistorySyncMeta)); } catch (e) {}
+      }
       updateAccountHud('● Live Sync');
       pushLeaderboardSummary(force);
     }).catch((err) => {
@@ -410,10 +456,12 @@
       if (currentAccount && data.pinHash && data.pinHash !== currentAccount.pinHash) return;
       lastCloudTimestamp = data.updatedAt || Date.now();
       if (typeof state !== 'undefined' && typeof defaultState === 'function' && Array.isArray(data.state.skills)) {
+        const localHistory = (state && state.monthlyHistory && typeof state.monthlyHistory === 'object') ? state.monthlyHistory : {};
         state = {
           ...defaultState(),
           ...data.state,
           dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
+          monthlyHistory: mergeMonthlyHistoryMaps(localHistory, data.state.monthlyHistory),
           settings: { ...defaultState().settings, ...(data.state.settings || {}) }
         };
         if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
@@ -489,6 +537,15 @@
     if (filterEl) {
       filterEl.innerHTML = `<option value="ALL" ${studentFilterFaculty === 'ALL' ? 'selected' : ''}>All Faculties</option>` +
         buildFacultyOptionsHtml(studentFilterFaculty === 'ALL' ? '' : studentFilterFaculty, false);
+    }
+    const quickFiltersEl = document.getElementById('lb-student-quick-filters');
+    if (quickFiltersEl) {
+      const allActive = studentFilterFaculty === 'ALL';
+      const mineActive = !!myFac && studentFilterFaculty === myFac;
+      quickFiltersEl.innerHTML = `
+        <button type="button" data-quick-filter="ALL" class="px-2.5 py-1.5 rounded-xl text-xs font-black transition ${allActive ? 'bg-blue-600 text-white shadow' : 'themed-elevated text-muted hover:opacity-90'}">🌍 All</button>
+        ${myFac ? `<button type="button" data-quick-filter="${myFac}" class="px-2.5 py-1.5 rounded-xl text-xs font-black transition ${mineActive ? 'bg-blue-600 text-white shadow' : 'themed-elevated text-muted hover:opacity-90'}">${facObj ? facObj.emoji : '🎓'} My Faculty</button>` : ''}
+      `;
     }
     if (syncCta) syncCta.classList.toggle('hidden', !!currentAccount);
 
@@ -578,17 +635,18 @@
         const subHours = isMonthly
           ? `Lifetime: ${formatHoursCompact(f.lifetimeHours)}`
           : `This month: ${formatHoursCompact(f.monthlyHours)}`;
+        const isFiltered = studentFilterFaculty === f.name;
         return `
-          <div class="p-3 rounded-2xl themed-elevated ${isMine ? 'ring-2 ring-blue-500' : ''}">
+          <div role="button" tabindex="0" data-filter-faculty="${f.name}" title="Click to filter Top Students by ${f.name}" class="p-3 rounded-2xl themed-elevated cursor-pointer transition hover:opacity-95 ${isFiltered ? 'ring-2 ring-amber-400' : isMine ? 'ring-2 ring-blue-500' : ''}">
             <div class="flex items-center justify-between gap-2 mb-1.5">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="w-7 text-center font-black text-sm shrink-0">${medal}</span>
                 <span class="text-xl shrink-0">${f.emoji}</span>
                 <div class="min-w-0">
                   <div class="font-black text-sm truncate">
-                    ${f.name} ${isMine ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white">YOURS</span>' : ''}
+                    ${f.name} ${isMine ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white">YOURS</span>' : ''}${isFiltered ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950">FILTERED</span>' : ''}
                   </div>
-                  <div class="text-[11px] text-muted">${f.memberCount} ${f.memberCount === 1 ? 'student' : 'students'}</div>
+                  <div class="text-[11px] text-muted">${f.memberCount} ${f.memberCount === 1 ? 'student' : 'students'} • Tap to view</div>
                 </div>
               </div>
               <div class="text-right shrink-0">
@@ -612,6 +670,23 @@
         const bHrs = isMonthly ? (Number(b.effectiveMonthlyHours) || 0) : (Number(b.totalHours) || 0);
         return bHrs - aHrs || (Number(b.totalHours) || 0) - (Number(a.totalHours) || 0) || (b.totalLevel || 0) - (a.totalLevel || 0);
       });
+
+    const myRankBanner = document.getElementById('lb-my-rank-banner');
+    if (myRankBanner) {
+      const myIdx = filteredStudents.findIndex(s => s.username === myUsername);
+      if (myIdx >= 0) {
+        const me = filteredStudents[myIdx];
+        const myHrs = isMonthly ? (Number(me.effectiveMonthlyHours) || 0) : (Number(me.totalHours) || 0);
+        const scopeLabel = studentFilterFaculty === 'ALL' ? 'Campus-Wide' : studentFilterFaculty;
+        myRankBanner.innerHTML = `
+          <span>🏅 Your Rank: <span class="text-blue-600 font-black">#${myIdx + 1}</span> of ${filteredStudents.length} (${scopeLabel})</span>
+          <span class="font-mono font-black text-emerald-600">${formatHoursCompact(myHrs)}</span>
+        `;
+        myRankBanner.classList.remove('hidden');
+      } else {
+        myRankBanner.classList.add('hidden');
+      }
+    }
 
     const stuListEl = document.getElementById('student-leaderboard-list');
     if (stuListEl) {
@@ -696,10 +771,12 @@
           return;
         }
         if (data.state && Array.isArray(data.state.skills) && data.state.skills.length > 0 && typeof defaultState === 'function') {
+          const localHistory = (state && state.monthlyHistory && typeof state.monthlyHistory === 'object') ? state.monthlyHistory : {};
           state = {
             ...defaultState(),
             ...data.state,
             dailyActivity: data.state.dailyActivity && typeof data.state.dailyActivity === 'object' ? data.state.dailyActivity : {},
+            monthlyHistory: mergeMonthlyHistoryMaps(localHistory, data.state.monthlyHistory),
             settings: { ...defaultState().settings, ...(data.state.settings || {}) }
           };
           if (typeof window.syncMonthlyBaseline === 'function') window.syncMonthlyBaseline(state);
@@ -774,6 +851,7 @@
       hasPendingCloudPush = false;
       lastPushedStateJson = '';
       lastPushedLbSig = '';
+      monthlyHistorySyncMeta = { username: '', pushedAt: 0, sig: '' };
       if (unsubscribeSnapshot) unsubscribeSnapshot();
       unsubscribeSnapshot = null;
       currentAccount = null;
@@ -781,6 +859,7 @@
         localStorage.removeItem(ACCOUNT_KEY);
         localStorage.removeItem(ACCOUNT_KEY + '_skipped');
         localStorage.removeItem(LB_PUSH_SIG_KEY);
+        localStorage.removeItem(MONTHLY_HISTORY_SYNC_KEY);
       } catch (e) {}
       resetDeleteAccountUi();
       updateAccountHud();
@@ -896,11 +975,13 @@
         hasPendingCloudPush = false;
         lastPushedStateJson = '';
         lastPushedLbSig = '';
+        monthlyHistorySyncMeta = { username: '', pushedAt: 0, sig: '' };
         currentAccount = null;
         try {
           localStorage.removeItem(ACCOUNT_KEY);
           localStorage.removeItem(ACCOUNT_KEY + '_skipped');
           localStorage.removeItem(LB_PUSH_SIG_KEY);
+          localStorage.removeItem(MONTHLY_HISTORY_SYNC_KEY);
           if (typeof STORAGE_KEY !== 'undefined') localStorage.removeItem(STORAGE_KEY);
         } catch (e) {}
 
@@ -982,7 +1063,26 @@
     const lbFilter = document.getElementById('lb-student-filter');
     if (lbFilter) lbFilter.addEventListener('change', (e) => {
       studentFilterFaculty = e.target.value;
-      window.renderLeaderboardTab();
+      window.renderLeaderboardTab(true);
+    });
+    const lbQuickFilters = document.getElementById('lb-student-quick-filters');
+    if (lbQuickFilters) lbQuickFilters.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-quick-filter]');
+      if (!btn) return;
+      studentFilterFaculty = btn.dataset.quickFilter;
+      window.renderLeaderboardTab(true);
+    });
+    const facListEl = document.getElementById('faculty-leaderboard-list');
+    if (facListEl) facListEl.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-filter-faculty]');
+      if (!row) return;
+      const targetFac = row.dataset.filterFaculty;
+      studentFilterFaculty = (studentFilterFaculty === targetFac) ? 'ALL' : targetFac;
+      window.renderLeaderboardTab(true);
+      const stuCard = document.getElementById('student-leaderboard-card');
+      if (stuCard && studentFilterFaculty !== 'ALL') {
+        stuCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     });
     const lbSyncCta = document.getElementById('lb-sync-cta');
     if (lbSyncCta) lbSyncCta.addEventListener('click', openAccountModal);

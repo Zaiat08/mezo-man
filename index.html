@@ -481,6 +481,27 @@
         </div>
       </div>
 
+      <!-- Personal Monthly History Card -->
+      <div class="themed-card rounded-2xl p-5 space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-black">📊 Monthly Study History</h2>
+            <p id="monthly-history-subtitle" class="text-xs text-muted mt-0.5">Each month is archived automatically when the 1st arrives.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="themed-elevated rounded-xl px-3 py-1.5 text-center">
+              <div class="text-[10px] font-bold uppercase text-muted">♾️ Lifetime</div>
+              <div id="mh-stat-lifetime" class="text-sm font-black text-blue-600">0h 0m</div>
+            </div>
+            <div class="themed-elevated rounded-xl px-3 py-1.5 text-center">
+              <div class="text-[10px] font-bold uppercase text-muted">📈 Monthly Avg</div>
+              <div id="mh-stat-avg" class="text-sm font-black text-emerald-600">0h 0m</div>
+            </div>
+          </div>
+        </div>
+        <div id="monthly-history-list" class="space-y-2"></div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div class="lg:col-span-8 themed-card rounded-2xl p-5">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -580,14 +601,18 @@
       </div>
 
       <!-- Top Students Leaderboard -->
-      <div class="themed-card rounded-2xl p-5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div id="student-leaderboard-card" class="themed-card rounded-2xl p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h2 id="lb-student-heading" class="text-lg font-black">⚔️ Top Students — Monthly</h2>
-            <p id="lb-student-subtitle" class="text-xs text-muted">Filter by faculty or view the entire campus.</p>
+            <p id="lb-student-subtitle" class="text-xs text-muted">Filter by faculty or tap any faculty above.</p>
           </div>
-          <select id="lb-student-filter" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+          <div class="flex items-center gap-2 flex-wrap">
+            <div id="lb-student-quick-filters" class="flex items-center gap-1.5"></div>
+            <select id="lb-student-filter" class="themed-elevated text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+          </div>
         </div>
+        <div id="lb-my-rank-banner" class="hidden mb-3 px-3.5 py-2 rounded-xl themed-elevated text-xs font-bold flex items-center justify-between gap-2"></div>
         <div id="student-leaderboard-list" class="space-y-2"></div>
       </div>
     </section>
@@ -957,6 +982,7 @@
         onboarded: false,
         streakDays: 0,
         dailyActivity: {},
+        monthlyHistory: {},
         lifetimeHours: 0,
         monthStartHours: 0,
         monthlyKey: '',
@@ -1002,10 +1028,13 @@
       return `${y}-${m}`;
     }
 
-    // Bulletproof monotonic lifetimeHours + monthStartHours baseline (auto-resets when DD=01 changes YYYY-MM)
+    // Bulletproof monotonic lifetimeHours + monthStartHours baseline (auto-resets when DD=01 changes YYYY-MM & archives history)
     function syncMonthlyBaseline(targetState = state) {
       if (!targetState || typeof targetState !== 'object') {
         return { lifetimeHours: 0, monthStartHours: 0, monthlyHours: 0, monthlyKey: getLocalMonthKey() };
+      }
+      if (!targetState.monthlyHistory || typeof targetState.monthlyHistory !== 'object') {
+        targetState.monthlyHistory = {};
       }
       const curMonthKey = getLocalMonthKey();
       const skills = Array.isArray(targetState.skills) ? targetState.skills : [];
@@ -1013,11 +1042,25 @@
       const activity = (targetState.dailyActivity && typeof targetState.dailyActivity === 'object') ? targetState.dailyActivity : {};
       let activitySum = 0;
       let curMonthActivitySum = 0;
+      const pastMonthTotals = {};
       const prefix = curMonthKey + '-';
       for (const [k, v] of Object.entries(activity)) {
         const hrs = Math.max(0, Number(v) || 0);
         activitySum += hrs;
-        if (k.startsWith(prefix)) curMonthActivitySum += hrs;
+        if (k.startsWith(prefix)) {
+          curMonthActivitySum += hrs;
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(k) && hrs > 0) {
+          const mKey = k.slice(0, 7);
+          if (mKey < curMonthKey) {
+            pastMonthTotals[mKey] = (pastMonthTotals[mKey] || 0) + hrs;
+          }
+        }
+      }
+
+      // Backfill any closed months from dailyActivity into monthlyHistory without overwriting higher archived totals
+      for (const [mKey, mHrs] of Object.entries(pastMonthTotals)) {
+        const prevArchived = Math.max(0, Number(targetState.monthlyHistory[mKey]) || 0);
+        targetState.monthlyHistory[mKey] = +Math.max(prevArchived, mHrs).toFixed(4);
       }
 
       const storedLifetime = Math.max(0, Number(targetState.lifetimeHours) || 0);
@@ -1028,7 +1071,16 @@
         targetState.monthStartHours = +Math.max(0, targetState.lifetimeHours - curMonthActivitySum).toFixed(4);
         targetState.monthlyKey = curMonthKey;
       } else if (targetState.monthlyKey !== curMonthKey) {
-        // New month arrived (DD = 01): snapshot baseline to current lifetime so This Month resets to 0
+        // New month arrived (DD = 01): archive the closing month's total before snapping baseline to lifetime
+        const prevKey = targetState.monthlyKey;
+        const prevStart = (typeof targetState.monthStartHours === 'number' && isFinite(targetState.monthStartHours))
+          ? Math.max(0, Math.min(targetState.lifetimeHours, targetState.monthStartHours))
+          : targetState.lifetimeHours;
+        const closedHours = +Math.max(0, targetState.lifetimeHours - prevStart).toFixed(4);
+        if (/^\d{4}-\d{2}$/.test(prevKey) && prevKey < curMonthKey) {
+          const prevArchived = Math.max(0, Number(targetState.monthlyHistory[prevKey]) || 0);
+          targetState.monthlyHistory[prevKey] = +Math.max(prevArchived, closedHours).toFixed(4);
+        }
         targetState.monthStartHours = targetState.lifetimeHours;
         targetState.monthlyKey = curMonthKey;
       }
@@ -1059,6 +1111,7 @@
             ...defaultState(),
             ...parsed,
             dailyActivity: parsed.dailyActivity && typeof parsed.dailyActivity === 'object' ? parsed.dailyActivity : {},
+            monthlyHistory: parsed.monthlyHistory && typeof parsed.monthlyHistory === 'object' ? parsed.monthlyHistory : {},
             settings: { ...defaultState().settings, ...(parsed.settings || {}) }
           };
           state.timer.running = false;
@@ -1600,9 +1653,74 @@
       updateHeatmapReadout(selectedHeatmapKey && selectedHeatmapKey <= streak.todayKey ? selectedHeatmapKey : streak.todayKey);
     }
 
+    function formatMonthKeyLabel(monthKey) {
+      const [y, m] = String(monthKey).split('-').map(Number);
+      const dt = new Date(y || 2026, (m || 1) - 1, 1);
+      return dt.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    }
+
+    function renderMonthlyHistory() {
+      const listEl = document.getElementById('monthly-history-list');
+      if (!listEl) return;
+      const baseline = syncMonthlyBaseline(state);
+      const history = (state.monthlyHistory && typeof state.monthlyHistory === 'object') ? state.monthlyHistory : {};
+
+      const rows = [{ key: baseline.monthlyKey, hours: baseline.monthlyHours, current: true }];
+      Object.entries(history)
+        .filter(([k]) => /^\d{4}-\d{2}$/.test(k) && k !== baseline.monthlyKey)
+        .sort(([a], [b]) => b.localeCompare(a))
+        .slice(0, 11)
+        .forEach(([key, hrs]) => rows.push({ key, hours: Math.max(0, Number(hrs) || 0), current: false }));
+
+      const maxHrs = Math.max(0.01, ...rows.map(r => r.hours));
+      const bestHrs = Math.max(...rows.map(r => r.hours));
+      const activeMonths = rows.filter(r => r.hours > 0);
+      const avgHrs = activeMonths.length ? activeMonths.reduce((s, r) => s + r.hours, 0) / activeMonths.length : 0;
+
+      const lifeEl = document.getElementById('mh-stat-lifetime');
+      const avgEl = document.getElementById('mh-stat-avg');
+      const subEl = document.getElementById('monthly-history-subtitle');
+      if (lifeEl) lifeEl.textContent = formatHoursMinutes(baseline.lifetimeHours);
+      if (avgEl) avgEl.textContent = formatHoursMinutes(avgHrs);
+
+      if (subEl) {
+        const prevRow = rows[1];
+        if (prevRow && prevRow.hours > 0) {
+          const diff = baseline.monthlyHours - prevRow.hours;
+          const prevShort = formatMonthKeyLabel(prevRow.key).split(' ')[0];
+          subEl.textContent = diff >= 0
+            ? `🔥 Up ${formatHoursMinutes(diff)} compared to ${prevShort}!`
+            : `${formatHoursMinutes(Math.abs(diff))} behind ${prevShort} so far — keep grinding!`;
+        } else {
+          subEl.textContent = 'Each month is archived automatically when the 1st arrives.';
+        }
+      }
+
+      listEl.innerHTML = rows.map(r => {
+        const pct = r.hours > 0 ? Math.max(4, Math.round((r.hours / maxHrs) * 100)) : 0;
+        const isBest = r.hours > 0 && r.hours === bestHrs && rows.length > 1;
+        return `
+          <div class="p-3 rounded-xl themed-elevated ${r.current ? 'ring-1 ring-blue-500/60' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1.5 text-xs sm:text-sm">
+              <div class="flex items-center gap-2 font-black min-w-0">
+                <span class="truncate">${formatMonthKeyLabel(r.key)}</span>
+                ${r.current ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-600 text-white shrink-0">THIS MONTH</span>' : ''}
+                ${isBest ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 shrink-0">🏆 BEST</span>' : ''}
+              </div>
+              <span class="font-mono font-black text-blue-600 shrink-0">${formatHoursMinutes(r.hours)}</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-black/10 overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${r.current ? 'var(--accent-primary)' : 'var(--accent-success)'};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
     let xpChart = null;
     function renderAnalytics() {
       renderStudyHeatmap();
+      renderMonthlyHistory();
       const sel = document.getElementById('chart-skill-select');
       sel.innerHTML = state.skills.map(s => `<option value="${s.id}" ${s.id === state.selectedChartSkillId ? 'selected' : ''}>${s.emoji} ${s.name}</option>`).join('');
       const skill = state.skills.find(s => s.id === state.selectedChartSkillId) || state.skills[0];
